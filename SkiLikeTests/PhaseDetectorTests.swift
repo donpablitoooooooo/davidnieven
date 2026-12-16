@@ -1,5 +1,5 @@
 import XCTest
-@testable import SkiTracker
+@testable import SkiLike
 
 /// Il rilevatore di fasi è logica pura: si testa simulando
 /// i campioni del barometro a 1 Hz, senza telefono.

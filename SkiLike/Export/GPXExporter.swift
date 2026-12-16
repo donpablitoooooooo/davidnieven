@@ -9,7 +9,7 @@ enum GPXExporter {
 
         var out = """
         <?xml version="1.0" encoding="UTF-8"?>
-        <gpx version="1.1" creator="SkiTracker" xmlns="http://www.topografix.com/GPX/1/1">
+        <gpx version="1.1" creator="Ski Like" xmlns="http://www.topografix.com/GPX/1/1">
           <metadata><name>\(escape(name))</name></metadata>
 
         """

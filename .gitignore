@@ -9,7 +9,7 @@ build/
 *.dSYM
 
 # Info.plist generato da project.yml
-SkiTracker/Resources/Info.plist
+SkiLike/Resources/Info.plist
 
 # macOS
 .DS_Store

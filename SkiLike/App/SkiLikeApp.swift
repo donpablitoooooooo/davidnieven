@@ -1,8 +1,8 @@
 import SwiftUI
 
 @main
-struct SkiTrackerApp: App {
-    @StateObject private var tracker = SkiTracker.makeDefault()
+struct SkiLikeApp: App {
+    @StateObject private var tracker = Tracker.makeDefault()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {

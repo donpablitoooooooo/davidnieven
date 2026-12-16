@@ -13,7 +13,7 @@ import Combine
 /// e poi farle ripartire da soli. Per questo da fermi abbassiamo la
 /// precisione invece di chiamare stopUpdatingLocation().
 @MainActor
-final class SkiTracker: NSObject, ObservableObject {
+final class Tracker: NSObject, ObservableObject {
     @Published private(set) var isTracking = false
     @Published private(set) var phase: SkiPhase = .unknown
     @Published private(set) var pointCount = 0
@@ -44,8 +44,8 @@ final class SkiTracker: NSObject, ObservableObject {
         locationManager.delegate = self
     }
 
-    static func makeDefault() -> SkiTracker {
-        do { return SkiTracker(store: try TrackStore()) }
+    static func makeDefault() -> Tracker {
+        do { return Tracker(store: try TrackStore()) }
         catch { fatalError("Impossibile aprire il database: \(error)") }
     }
 
@@ -228,7 +228,7 @@ final class SkiTracker: NSObject, ObservableObject {
     }
 }
 
-extension SkiTracker: CLLocationManagerDelegate {
+extension Tracker: CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         MainActor.assumeIsolated { self.handle(locations) }
     }

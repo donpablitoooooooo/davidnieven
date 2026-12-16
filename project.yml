@@ -1,7 +1,7 @@
 # Progetto Xcode generato con XcodeGen: https://github.com/yonaskolb/XcodeGen
 #   brew install xcodegen && xcodegen
 # Il file .xcodeproj non è versionato: si rigenera da qui.
-name: SkiTracker
+name: SkiLike
 options:
   bundleIdPrefix: com.paolocolombo
   deploymentTarget:
@@ -12,15 +12,15 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: "PW2GC2RTH2"
 targets:
-  SkiTracker:
+  SkiLike:
     type: application
     platform: iOS
     sources:
-      - SkiTracker
+      - SkiLike
     info:
-      path: SkiTracker/Resources/Info.plist
+      path: SkiLike/Resources/Info.plist
       properties:
-        CFBundleDisplayName: SkiTracker
+        CFBundleDisplayName: Ski Like
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [location]
@@ -28,20 +28,20 @@ targets:
         NSMotionUsageDescription: "Serve per capire quando sei su un impianto o fermo."
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.paolocolombo.skitracker
+        PRODUCT_BUNDLE_IDENTIFIER: com.paolocolombo.skilike
         TARGETED_DEVICE_FAMILY: "1"
-  SkiTrackerTests:
+  SkiLikeTests:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - SkiTrackerTests
+      - SkiLikeTests
     dependencies:
-      - target: SkiTracker
+      - target: SkiLike
 schemes:
-  SkiTracker:
+  SkiLike:
     build:
       targets:
-        SkiTracker: all
+        SkiLike: all
     test:
       targets:
-        - SkiTrackerTests
+        - SkiLikeTests

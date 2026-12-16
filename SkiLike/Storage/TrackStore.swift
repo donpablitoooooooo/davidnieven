@@ -31,7 +31,7 @@ final class TrackStore {
     init(url: URL? = nil) throws {
         let fileURL = try url ?? FileManager.default
             .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("skitracks.sqlite")
+            .appendingPathComponent("skilike.sqlite")
         guard sqlite3_open_v2(fileURL.path, &db,
                               SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
             throw StoreError.sqlite("open failed")

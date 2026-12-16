@@ -1,4 +1,4 @@
-# SkiTracker (iOS): scheletro
+# Ski Like (iOS)
 
 Tracker per lo sci, offline e a basso consumo. Usa solo framework Apple:
 CoreLocation, CoreMotion, SQLite di sistema e SwiftUI.
@@ -8,11 +8,11 @@ CoreLocation, CoreMotion, SQLite di sistema e SwiftUI.
 
 ```bash
 brew install xcodegen
-xcodegen            # genera SkiTracker.xcodeproj da project.yml
-open SkiTracker.xcodeproj
+xcodegen            # genera SkiLike.xcodeproj da project.yml
+open SkiLike.xcodeproj
 ```
 
-In Xcode scegli il tuo Team in *Signing* e se serve cambia il bundle id `com.paolocolombo.skitracker`.
+In Xcode scegli il tuo Team in *Signing* e se serve cambia il bundle id `com.paolocolombo.skilike`.
 Background Mode "Location updates" e permessi (posizione, movimento) sono già impostati
 in `project.yml`. Prova su **iPhone reale**: il simulatore non ha barometro.
 
@@ -22,7 +22,7 @@ fallo in `project.yml` e rilancia `xcodegen`.
 ### Test
 
 ```bash
-xcodebuild test -scheme SkiTracker -destination 'platform=iOS Simulator,name=iPhone 16'
+xcodebuild test -scheme SkiLike -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
 I test di `PhaseDetector` simulano il barometro e girano anche sul simulatore.
@@ -30,12 +30,12 @@ I test di `PhaseDetector` simulano il barometro e girano anche sul simulatore.
 ## Struttura
 
 ```
-SkiTracker/
+SkiLike/
   App/          entry point SwiftUI e schermata principale
-  Tracking/     SkiTracker (GPS + sensori) e PhaseDetector (logica delle fasi)
+  Tracking/     Tracker (GPS + sensori) e PhaseDetector (logica delle fasi)
   Storage/      TrackStore su SQLite di sistema
   Export/       export GPX
-SkiTrackerTests/  test della logica delle fasi
+SkiLikeTests/    test della logica delle fasi
 project.yml     definizione del progetto Xcode (XcodeGen)
 ```
 
@@ -69,7 +69,7 @@ abbassa `liftClimb` a 0,2.
 
 ## Dati salvati
 
-`Application Support/skitracks.sqlite`:
+`Application Support/skilike.sqlite`:
 - `session`: inizio e fine
 - `point`: lat, lon, quota GPS, precisioni, velocità, direzione, fase
 - `baro`: quota relativa e pressione ogni 5 s (serve alla post-elaborazione)

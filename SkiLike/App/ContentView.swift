@@ -1,11 +1,15 @@
 import SwiftUI
 
 struct ContentView: View {
-    @EnvironmentObject private var tracker: SkiTracker
+    @EnvironmentObject private var tracker: Tracker
     @State private var exportURL: URL?
 
     var body: some View {
         VStack(spacing: 24) {
+            Text("Ski Like")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
             Text(phaseLabel)
                 .font(.largeTitle.bold())
 
