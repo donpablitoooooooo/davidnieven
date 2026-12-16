@@ -142,11 +142,11 @@ enum PisteService {
             );
             out geom;
             """)
-            for f in core.features where seen.insert("\(f.kind.rawValue)/\(f.id)").inserted {
-                out.features.append(f)
+            for f in core.features {
+                if seen.insert("\(f.kind.rawValue)/\(f.id)").inserted { out.features.append(f) }
             }
-            for l in core.labels where seen.insert("label/\(l.name)/\(l.coord.lat)/\(l.coord.lon)").inserted {
-                out.labels.append(l)
+            for l in core.labels {
+                if seen.insert("label/\(l.name)/\(l.coord.lat)/\(l.coord.lon)").inserted { out.labels.append(l) }
             }
 
             try? await Task.sleep(nanoseconds: 1_000_000_000)   // il server principale accetta poche richieste di fila
