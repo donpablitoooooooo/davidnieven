@@ -1,0 +1,15 @@
+# Xcode (il progetto si genera con xcodegen)
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Info.plist generato da project.yml
+SkiTracker/Resources/Info.plist
+
+# macOS
+.DS_Store

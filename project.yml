@@ -1,0 +1,47 @@
+# Progetto Xcode generato con XcodeGen: https://github.com/yonaskolb/XcodeGen
+#   brew install xcodegen && xcodegen
+# Il file .xcodeproj non è versionato: si rigenera da qui.
+name: SkiTracker
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""          # metti il tuo Team ID o sceglilo in Xcode
+targets:
+  SkiTracker:
+    type: application
+    platform: iOS
+    sources:
+      - SkiTracker
+    info:
+      path: SkiTracker/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: SkiTracker
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [location]
+        NSLocationWhenInUseUsageDescription: "Serve per registrare le tue discese."
+        NSMotionUsageDescription: "Serve per capire quando sei su un impianto o fermo."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.skitracker
+        TARGETED_DEVICE_FAMILY: "1"
+  SkiTrackerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - SkiTrackerTests
+    dependencies:
+      - target: SkiTracker
+schemes:
+  SkiTracker:
+    build:
+      targets:
+        SkiTracker: all
+    test:
+      targets:
+        - SkiTrackerTests
