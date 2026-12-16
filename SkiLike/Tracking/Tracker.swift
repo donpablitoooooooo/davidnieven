@@ -21,6 +21,7 @@ final class Tracker: NSObject, ObservableObject {
     @Published private(set) var verticalSpeed: Double = 0
     @Published private(set) var lastFinishedSession: Int64?
     @Published private(set) var lastSummary: DaySummary?
+    @Published private(set) var lastSummarySession: Int64?
     @Published var lastError: String?
 
     private let locationManager = CLLocationManager()
@@ -65,6 +66,12 @@ final class Tracker: NSObject, ObservableObject {
     func loadLastSummary() {
         guard let id = try? store.lastFinishedSessionId() else { return }
         lastSummary = try? makeSummary(session: id)
+        lastSummarySession = id
+    }
+
+    /// I punti GPS di una giornata (per la mappa).
+    func points(session id: Int64) -> [TrackPoint] {
+        (try? store.points(session: id)) ?? []
     }
 
     private func makeSummary(session id: Int64) throws -> DaySummary? {
@@ -124,6 +131,7 @@ final class Tracker: NSObject, ObservableObject {
         flush()
         if let sid = sessionId {
             try? store.endSession(sid, end: Date())
+            lastSummarySession = sid
             do { lastSummary = try makeSummary(session: sid) }
             catch { lastError = "Analisi: \(error)" }
             if automatic, let s = lastSummary { notifyVerdict(s) }

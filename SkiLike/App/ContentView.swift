@@ -51,8 +51,11 @@ struct ContentView: View {
         .padding()
         .sheet(isPresented: $showSummary) {
             if let s = tracker.lastSummary {
-                SummaryView(summary: s, exportURL: exportURL)
-                    .presentationDragIndicator(.visible)
+                NavigationStack {
+                    SummaryView(summary: s, exportURL: exportURL, sessionId: tracker.lastSummarySession)
+                }
+                .environmentObject(tracker)
+                .presentationDragIndicator(.visible)
             }
         }
         // Appena la giornata si chiude (a mano o in automatico) mostra il verdetto

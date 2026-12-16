@@ -36,9 +36,10 @@ SkiLike/
   App/          entry point SwiftUI e schermata principale
   Tracking/     Tracker (GPS + sensori) e PhaseDetector (logica delle fasi)
   Analysis/     DayAnalyzer (statistiche) e VerdictMaker (punteggio e frase)
+  Map/          DayMapView (mappa 3D della giornata) e PisteService (piste OSM)
   Storage/      TrackStore su SQLite di sistema
   Export/       export GPX
-SkiLikeTests/    test delle fasi e del verdetto
+SkiLikeTests/    test di fasi, verdetto e parsing delle piste
 project.yml     definizione del progetto Xcode (XcodeGen)
 ```
 
@@ -75,6 +76,21 @@ Si tara in `VerdictMaker` (`DayAnalyzer.swift`).
 
 La velocità massima è "robusta": conta il minimo su 3 campioni GPS consecutivi,
 così un singolo picco sbagliato non ti regala i 130 km/h.
+
+## La mappa della giornata
+
+Dalla schermata del verdetto, **Vedi la giornata sulla mappa**:
+- terreno **3D** satellitare di Apple (MapKit, gratuito); il pulsante 2D/3D passa alla mappa piatta;
+- **piste** colorate per difficoltà (verde, blu, rossa, nera, arancione freeride) e **impianti** tratteggiati,
+  presi da OpenStreetMap tramite l'API pubblica Overpass;
+- la **tua traccia** sopra: gialla in discesa, bianca tratteggiata in risalita.
+
+Le piste vengono scaricate la prima volta che apri la mappa di una giornata (serve la rete, per esempio
+la sera in hotel) e poi restano in cache in `Application Support/pistes/`.
+
+**Limite attuale:** il fondo mappa di Apple richiede la rete (ha solo una cache temporanea).
+Per un fondo mappa davvero offline il passo successivo è MapLibre Native (licenza BSD) con tile PMTiles
+scaricate in anticipo per la stazione.
 
 ## Come risparmia batteria
 

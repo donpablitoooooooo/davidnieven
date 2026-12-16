@@ -4,6 +4,7 @@ import SwiftUI
 struct SummaryView: View {
     let summary: DaySummary
     var exportURL: URL?
+    var sessionId: Int64?
 
     var body: some View {
         ScrollView {
@@ -15,6 +16,16 @@ struct SummaryView: View {
                     .foregroundStyle(.tint)
                 Text(summary.verdict.comment)
                     .font(.title3).multilineTextAlignment(.center).foregroundStyle(.secondary)
+
+                if let id = sessionId {
+                    NavigationLink {
+                        DayMapView(sessionId: id)
+                    } label: {
+                        Label("Vedi la giornata sulla mappa", systemImage: "map")
+                            .font(.headline)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     stat("Discese", "\(summary.runs)", "figure.skiing.downhill")
