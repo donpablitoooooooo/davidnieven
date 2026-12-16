@@ -31,7 +31,29 @@ struct Coord: Codable, Equatable {
 
 /// Dati OSM tramite l'API pubblica Overpass (gratuita). Si usa solo al momento del download.
 enum PisteService {
-    static let endpoint = URL(string: "https://overpass-api.de/api/interpreter")!
+    /// Server Overpass pubblici, provati in ordine: il principale è spesso sovraccarico.
+    static let endpoints = [
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+    ].compactMap(URL.init(string:))
+
+    enum OverpassError: LocalizedError {
+        case http(status: Int, host: String)
+        var errorDescription: String? {
+            switch self {
+            case let .http(status, host):
+                let hint: String
+                switch status {
+                case 429: hint = "troppe richieste, riprova tra un minuto"
+                case 504, 503, 502: hint = "server sovraccarico, riprova più tardi"
+                case 400: hint = "richiesta non valida"
+                default: hint = "risposta inattesa"
+                }
+                return "OpenStreetMap (\(host)) ha risposto \(status): \(hint)."
+            }
+        }
+    }
 
     struct BBox: Equatable {
         let south, west, north, east: Double
@@ -77,16 +99,30 @@ enum PisteService {
         """
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
-        var req = URLRequest(url: endpoint)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 180
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.setValue("SkiLike/0.1 (iOS)", forHTTPHeaderField: "User-Agent")
-        req.httpBody = Data(("data=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).utf8)
+        let body = Data(("data=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).utf8)
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try parseAll(data)
+        var lastError: Error = URLError(.cannotConnectToHost)
+        for endpoint in endpoints {
+            var req = URLRequest(url: endpoint)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 180
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("SkiLike/0.1 (iOS app; github.com/donpablitoooooooo/davidnieven)", forHTTPHeaderField: "User-Agent")
+            req.httpBody = body
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else {
+                    print("[overpass] \(endpoint.host ?? "") → \(status): \(String(decoding: data.prefix(300), as: UTF8.self))")
+                    throw OverpassError.http(status: status, host: endpoint.host ?? "")
+                }
+                return try parseAll(data)
+            } catch {
+                lastError = error   // prova il server successivo
+            }
+        }
+        throw lastError
     }
 
     // MARK: - Parsing della risposta Overpass (`out geom;`)

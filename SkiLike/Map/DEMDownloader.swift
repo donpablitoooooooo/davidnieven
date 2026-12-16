@@ -3,6 +3,15 @@ import Foundation
 /// Scarica le tile di quota (formato Terrarium) dai Terrain Tiles su AWS Open Data:
 /// gratuite, senza chiave, uso libero con attribuzione.
 /// https://registry.opendata.aws/terrain-tiles/
+enum DEMError: LocalizedError {
+    case http(status: Int, tile: String)
+    var errorDescription: String? {
+        switch self {
+        case let .http(status, tile): return "Terreno 3D: il server ha risposto \(status) per la tile \(tile)."
+        }
+    }
+}
+
 enum DEMDownloader {
     struct Tile: Hashable {
         let z, x, y: Int
@@ -67,7 +76,8 @@ enum DEMDownloader {
         for attempt in 0..<3 {
             do {
                 let (data, resp) = try await URLSession.shared.data(from: url)
-                guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else { throw DEMError.http(status: status, tile: "\(t.z)/\(t.x)/\(t.y)") }
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
                                                         withIntermediateDirectories: true)
                 try data.write(to: file, options: .atomic)
