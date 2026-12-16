@@ -63,7 +63,7 @@ enum PisteService {
     static func fetch(_ b: BBox) async throws -> [SkiFeature] {
         let box = String(format: "%.5f,%.5f,%.5f,%.5f", b.south, b.west, b.north, b.east)
         let query = """
-        [out:json][timeout:25];
+        [out:json][timeout:90];
         (way["piste:type"="downhill"](\(box));way["aerialway"](\(box)););
         out geom;
         """
@@ -71,6 +71,7 @@ enum PisteService {
         allowed.insert(charactersIn: "-._~")
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
+        req.timeoutInterval = 120
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("SkiLike/0.1 (iOS)", forHTTPHeaderField: "User-Agent")
         req.httpBody = Data(("data=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).utf8)

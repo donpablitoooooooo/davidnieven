@@ -36,7 +36,8 @@ SkiLike/
   App/          entry point SwiftUI e schermata principale
   Tracking/     Tracker (GPS + sensori) e PhaseDetector (logica delle fasi)
   Analysis/     DayAnalyzer (statistiche) e VerdictMaker (punteggio e frase)
-  Map/          DayMapView (mappa 3D della giornata) e PisteService (piste OSM)
+  Map/          DayMapView (mappa 3D della giornata), PisteService (piste OSM), pezzi comuni
+  Explore/      ricerca stazioni, download delle aree, mappe scaricate
   Storage/      TrackStore su SQLite di sistema
   Export/       export GPX
 SkiLikeTests/    test di fasi, verdetto e parsing delle piste
@@ -91,6 +92,17 @@ la sera in hotel) e poi restano in cache in `Application Support/pistes/`.
 **Limite attuale:** il fondo mappa di Apple richiede la rete (ha solo una cache temporanea).
 Per un fondo mappa davvero offline il passo successivo è MapLibre Native (licenza BSD) con tile PMTiles
 scaricate in anticipo per la stazione.
+
+## Esplora: cerca e scarica le stazioni
+
+Scheda **Esplora**:
+1. cerca una stazione o una zona ("Cervinia", "Val Gardena"): autocompletamento Apple, serve la rete;
+2. scegli il raggio (5, 10 o 20 km) sull'anteprima e premi **Scarica**: piste e impianti OSM via Overpass;
+3. la stazione finisce in **Le tue mappe**: aprila per navigarla in 3D (2D/3D, bussola, inclinazione).
+   Scorri a sinistra per cancellarla.
+
+Piste e impianti scaricati sono salvati in `Application Support/areas/` e si vedono offline.
+Il fondo mappa e il terreno 3D sono di Apple e richiedono la rete (vedi il limite sopra).
 
 ## Come risparmia batteria
 
