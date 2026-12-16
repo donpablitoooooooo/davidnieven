@@ -141,4 +141,9 @@ final class MapDataTests: XCTestCase {
         XCTAssertEqual(blocks.first?.south ?? .nan, big.south, accuracy: 1e-9)
         XCTAssertEqual(blocks.last?.east ?? .nan, big.east, accuracy: 1e-9)
     }
+
+    func testErrorPageBecomesReadableText() {
+        let html = "<html><head><style>body{color:red}</style></head><body><p>Error: rate_limited</p>\n  <p>Try later</p></body></html>"
+        XCTAssertEqual(PisteService.readable(html), "Error: rate_limited Try later")
+    }
 }

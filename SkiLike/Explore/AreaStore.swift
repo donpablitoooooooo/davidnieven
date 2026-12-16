@@ -75,19 +75,24 @@ final class AreaStore: ObservableObject {
     /// l'area si calcola da sola attorno alle piste.
     func downloadResort(name: String, subtitle: String, around center: CLLocationCoordinate2D,
                         progress: @escaping @MainActor (Double, String) -> Void) async throws -> SkiArea {
-        let box = try await PisteService.resortBox(around: center) { text in progress(0.01, text) }
-        return try await download(name: name, subtitle: subtitle, searchBox: box, requirePistes: true,
-                                  progress: progress)
+        let found = try await PisteService.resortBox(around: center) { text in progress(0.01, text) }
+        return try await download(name: name, subtitle: subtitle, searchBox: found.box, requirePistes: true,
+                                  prefetched: found.core, progress: progress)
     }
 
     /// Scarica tutto quello che serve per vedere l'area offline in 3D.
     /// - Parameter requirePistes: per una stazione cercata sì; per la zona di una giornata no.
     func download(name: String, subtitle: String, searchBox: PisteService.BBox, requirePistes: Bool,
+                  prefetched: PisteService.OSMData? = nil,
                   progress: @escaping @MainActor (Double, String) -> Void) async throws -> SkiArea {
         progress(0.02, "Piste, impianti e boschi…")
-        let raw = try await PisteService.fetchAll(searchBox) { done, total in
+        var raw = try await PisteService.fetchAll(searchBox, includeCore: prefetched == nil) { done, total in
             progress(0.02 + 0.08 * Double(done) / Double(max(total, 1)),
                      "Piste, impianti e boschi: blocco \(min(done + 1, total))/\(total)")
+        }
+        if let prefetched {
+            raw.features = prefetched.features
+            raw.labels = prefetched.labels
         }
 
         // Area della mappa: dove ci sono piste e impianti, con un margine di montagna attorno,

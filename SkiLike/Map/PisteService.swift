@@ -45,20 +45,24 @@ enum PisteService {
     static let endpoints = [
         "https://overpass-api.de/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter"
-    ].compactMap(URL.init(string:))
+].compactMap(URL.init(string:))
 
     enum OverpassError: LocalizedError {
         case http(status: Int, host: String)
         case incomplete(host: String)
-        case badResponse(host: String)
+        case badResponse(host: String, body: String)
+        case allFailed([String])
         case block(index: Int, total: Int, reason: String)
         var errorDescription: String? {
             switch self {
             case let .block(index, total, reason):
                 return total > 1 ? "Blocco \(index) di \(total): \(reason)" : reason
-            case let .badResponse(host):
-                return "OpenStreetMap (\(host)) ha risposto con una pagina di errore invece dei dati. Riprova tra un minuto."
+            case let .badResponse(host, body):
+                return "OpenStreetMap (\(host)) ha mandato una pagina di errore: «\(body)»"
+            case let .allFailed(reasons):
+                return "Nessun server OpenStreetMap ha risposto bene. " + reasons.joined(separator: " ")
             case let .incomplete(host):
                 return "OpenStreetMap (\(host)): l'area è troppo grande per il server. Scegli un raggio più piccolo."
             case let .http(status, host):
@@ -128,7 +132,7 @@ enum PisteService {
     /// Scarica l'area un blocco alla volta. Per ogni blocco due richieste: piste, impianti ed etichette
     /// (indispensabili), poi boschi, ghiacciai, acqua e roccia (la parte pesante: se fallisce si va avanti senza).
     /// Le vie a cavallo di due blocchi arrivano due volte: si tengono una volta sola.
-    static func fetchAll(_ b: BBox, includeLand: Bool = true,
+    static func fetchAll(_ b: BBox, includeCore: Bool = true, includeLand: Bool = true,
                          progress: @MainActor (Int, Int) -> Void = { _, _ in }) async throws -> OSMData {
         let blocks = cells(b)
         var out = OSMData()
@@ -137,6 +141,7 @@ enum PisteService {
             await progress(i, blocks.count)
             if i > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }   // il server principale accetta poche richieste di fila
             let box = String(format: "%.5f,%.5f,%.5f,%.5f", cell.south, cell.west, cell.north, cell.east)
+            if includeCore {
             let core: OSMData
             do {
                 core = try await run("""
@@ -159,9 +164,10 @@ enum PisteService {
             for l in core.labels {
                 if seen.insert("label/\(l.name)/\(l.coord.lat)/\(l.coord.lon)").inserted { out.labels.append(l) }
             }
+            }
 
             guard includeLand else { continue }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)   // il server principale accetta poche richieste di fila
+            if includeCore { try? await Task.sleep(nanoseconds: 1_000_000_000) }
             do {
                 let land = try await run("""
                 [out:json][timeout:90];
@@ -189,13 +195,15 @@ enum PisteService {
     /// Cerca le piste attorno al punto; se piste e impianti escono dal bordo allarga l'area in quella
     /// direzione e ripete, finché le ha prese tutte o arriva al limite. Scarica solo piste e impianti.
     static func resortBox(around c: CLLocationCoordinate2D,
-                          progress: @MainActor (String) -> Void = { _ in }) async throws -> BBox {
+                          progress: @MainActor (String) -> Void = { _ in }) async throws -> (box: BBox, core: OSMData?) {
         let limit = BBox(center: c, radiusKm: resortMaxRadiusKm)
         var box = BBox(center: c, radiusKm: 4)
         var foundAny = false
+        var last: (box: BBox, core: OSMData)?
         for round in 1...5 {
             await progress(round == 1 ? "Cerco le piste del comprensorio…" : "Seguo le piste oltre il bordo (\(round))…")
             let core = try await fetchAll(box, includeLand: false)
+            last = (box, core)
             let coords = core.features.flatMap(\.coords)
             guard let cover = BBox.covering(coords, margin: 0.01) else {
                 if foundAny || round > 2 { break }
@@ -210,7 +218,8 @@ enum PisteService {
             box = grown
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
-        return box
+        // Piste e impianti dell'area finale, se sono già stati scaricati: non si chiedono di nuovo
+        return (box, last?.box == box ? last?.core : nil)
     }
 
     /// Mezzo lato massimo dell'area di un comprensorio.
@@ -222,8 +231,12 @@ enum PisteService {
         allowed.insert(charactersIn: "-._~")
         let body = Data(("data=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).utf8)
 
-        var lastError: Error = URLError(.cannotConnectToHost)
-        for endpoint in endpoints {
+        // Due giri su tutti i server: i server pubblici limitano le richieste ravvicinate,
+        // quindi tra un giro e l'altro si aspetta un po'.
+        var failures: [String: String] = [:]
+        for round in 0..<2 {
+          if round > 0 { try? await Task.sleep(nanoseconds: 10_000_000_000) }
+          for endpoint in endpoints {
             var req = URLRequest(url: endpoint)
             req.httpMethod = "POST"
             req.timeoutInterval = 120
@@ -249,14 +262,26 @@ enum PisteService {
                 do {
                     return try parseAll(data)
                 } catch {
-                    print("[overpass] \(host) → risposta non JSON: \(String(decoding: data.prefix(300), as: UTF8.self))")
-                    throw OverpassError.badResponse(host: host)
+                    let text = String(decoding: data.prefix(2000), as: UTF8.self)
+                    print("[overpass] \(host) → risposta non JSON: \(text.prefix(300))")
+                    throw OverpassError.badResponse(host: host, body: readable(text))
                 }
             } catch {
-                lastError = error   // prova il server successivo
+                failures[host] = error.localizedDescription   // prova il server successivo
             }
+          }
         }
-        throw lastError
+        throw OverpassError.allFailed(endpoints.compactMap { $0.host }.compactMap { failures[$0] })
+    }
+
+    /// Il testo di una pagina di errore HTML, accorciato per il messaggio.
+    static func readable(_ html: String) -> String {
+        var text = html.replacingOccurrences(of: "(?s)<(style|script)[^>]*>.*?</(style|script)>", with: " ",
+                                             options: .regularExpression)
+        text = text.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.count > 140 ? String(text.prefix(140)) + "…" : text
     }
 
     private struct Remark: Decodable { let remark: String? }
