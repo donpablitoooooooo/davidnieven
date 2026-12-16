@@ -138,6 +138,27 @@ final class TrackStore {
         return out
     }
 
+    func baro(session id: Int64) throws -> [BaroSample] {
+        let s = try prepare("SELECT t, rel_alt, pressure_kpa FROM baro WHERE session_id=? ORDER BY t")
+        defer { sqlite3_finalize(s) }
+        sqlite3_bind_int64(s, 1, id)
+        var out: [BaroSample] = []
+        while sqlite3_step(s) == SQLITE_ROW {
+            out.append(BaroSample(
+                time: Date(timeIntervalSince1970: sqlite3_column_double(s, 0)),
+                relativeAltitude: sqlite3_column_double(s, 1),
+                pressureKPa: sqlite3_column_double(s, 2)))
+        }
+        return out
+    }
+
+    /// Ultima sessione chiusa, se c'è.
+    func lastFinishedSessionId() throws -> Int64? {
+        let s = try prepare("SELECT id FROM session WHERE end IS NOT NULL ORDER BY id DESC LIMIT 1")
+        defer { sqlite3_finalize(s) }
+        return sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : nil
+    }
+
     // MARK: - Helper
 
     private func exec(_ sql: String) throws {

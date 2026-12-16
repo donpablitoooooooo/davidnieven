@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var tracker: Tracker
     @State private var exportURL: URL?
+    @State private var showSummary = false
 
     var body: some View {
         VStack(spacing: 24) {
@@ -13,18 +14,19 @@ struct ContentView: View {
             Text(phaseLabel)
                 .font(.largeTitle.bold())
 
-            VStack(spacing: 8) {
-                Label(String(format: "%.2f m/s verticali", tracker.verticalSpeed),
-                      systemImage: "arrow.up.arrow.down")
-                Label("\(tracker.pointCount) punti", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+            if tracker.isTracking {
+                VStack(spacing: 8) {
+                    Label(String(format: "%.2f m/s verticali", tracker.verticalSpeed),
+                          systemImage: "arrow.up.arrow.down")
+                    Label("\(tracker.pointCount) punti", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                }
+                .font(.title3)
+                .foregroundStyle(.secondary)
             }
-            .font(.title3)
-            .foregroundStyle(.secondary)
 
-            Button(tracker.isTracking ? "Stop" : "Start") {
+            Button(tracker.isTracking ? "Fine giornata" : "Inizia la giornata") {
                 if tracker.isTracking {
                     tracker.stop()
-                    prepareExport()
                 } else {
                     exportURL = nil
                     tracker.start()
@@ -34,8 +36,12 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .tint(tracker.isTracking ? .red : .blue)
 
-            if let url = exportURL {
-                ShareLink(item: url) { Label("Esporta GPX", systemImage: "square.and.arrow.up") }
+            if !tracker.isTracking, let s = tracker.lastSummary {
+                Button {
+                    showSummary = true
+                } label: {
+                    Label("\(s.verdict.emoji) Ultimo verdetto: \(s.verdict.score)/100", systemImage: "rosette")
+                }
             }
 
             if let err = tracker.lastError {
@@ -43,6 +49,18 @@ struct ContentView: View {
             }
         }
         .padding()
+        .sheet(isPresented: $showSummary) {
+            if let s = tracker.lastSummary {
+                SummaryView(summary: s, exportURL: exportURL)
+                    .presentationDragIndicator(.visible)
+            }
+        }
+        // Appena la giornata si chiude (a mano o in automatico) mostra il verdetto
+        .onChange(of: tracker.lastFinishedSession) { _, id in
+            guard id != nil else { return }
+            prepareExport()
+            showSummary = tracker.lastSummary != nil
+        }
     }
 
     private var phaseLabel: String {

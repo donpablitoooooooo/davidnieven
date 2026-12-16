@@ -2,6 +2,7 @@ import Foundation
 import CoreLocation
 import CoreMotion
 import Combine
+import UserNotifications
 
 /// Tracker con campionamento adattivo:
 /// - in pista: GPS preciso, un punto ogni ~5 m
@@ -19,6 +20,7 @@ final class Tracker: NSObject, ObservableObject {
     @Published private(set) var pointCount = 0
     @Published private(set) var verticalSpeed: Double = 0
     @Published private(set) var lastFinishedSession: Int64?
+    @Published private(set) var lastSummary: DaySummary?
     @Published var lastError: String?
 
     private let locationManager = CLLocationManager()
@@ -32,6 +34,13 @@ final class Tracker: NSObject, ObservableObject {
     private var pendingBaro: [BaroSample] = []
     private var lastBaroSaved: TimeInterval = -.infinity
     private var startRequested = false
+    private var sessionStart: Date?
+    private var stationarySince: Date?
+
+    // Chiusura automatica della giornata
+    var autoEndAfterStill: TimeInterval = 60 * 60  // fermo da un'ora (o il doppio, a qualunque ora)…
+    var autoEndEarliestHour = 15                   // …con la sosta iniziata dopo le 15
+    var hardStopHour = 20                          // comunque alle 20
 
     // Dimensione dei blocchi di scrittura su disco
     private let pointBatch = 30
@@ -45,8 +54,21 @@ final class Tracker: NSObject, ObservableObject {
     }
 
     static func makeDefault() -> Tracker {
-        do { return Tracker(store: try TrackStore()) }
-        catch { fatalError("Impossibile aprire il database: \(error)") }
+        do {
+            let t = Tracker(store: try TrackStore())
+            t.loadLastSummary()
+            return t
+        } catch { fatalError("Impossibile aprire il database: \(error)") }
+    }
+
+    /// All'avvio dell'app ricarica il verdetto dell'ultima giornata chiusa.
+    func loadLastSummary() {
+        guard let id = try? store.lastFinishedSessionId() else { return }
+        lastSummary = try? makeSummary(session: id)
+    }
+
+    private func makeSummary(session id: Int64) throws -> DaySummary? {
+        DayAnalyzer.analyze(points: try store.points(session: id), baro: try store.baro(session: id))
     }
 
     // MARK: - Start / Stop
@@ -65,8 +87,12 @@ final class Tracker: NSObject, ObservableObject {
             return
         }
 
-        do { sessionId = try store.beginSession(start: Date()) }
+        let now = Date()
+        do { sessionId = try store.beginSession(start: now) }
         catch { lastError = "DB: \(error)"; return }
+        sessionStart = now
+        stationarySince = nil
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
 
         detector = PhaseDetector()
         phase = .unknown
@@ -87,7 +113,10 @@ final class Tracker: NSObject, ObservableObject {
         isTracking = true
     }
 
-    func stop() {
+    /// Chiude la giornata e calcola il verdetto.
+    func stop() { finishDay(automatic: false) }
+
+    private func finishDay(automatic: Bool) {
         guard isTracking else { return }
         locationManager.stopUpdatingLocation()
         altimeter.stopRelativeAltitudeUpdates()
@@ -95,10 +124,47 @@ final class Tracker: NSObject, ObservableObject {
         flush()
         if let sid = sessionId {
             try? store.endSession(sid, end: Date())
+            do { lastSummary = try makeSummary(session: sid) }
+            catch { lastError = "Analisi: \(error)" }
+            if automatic, let s = lastSummary { notifyVerdict(s) }
             lastFinishedSession = sid
         }
         sessionId = nil
+        sessionStart = nil
+        stationarySince = nil
         isTracking = false
+    }
+
+    // MARK: - Fine giornata automatica
+
+    private func checkAutoEnd() {
+        guard isTracking, let started = sessionStart else { return }
+        let now = Date()
+        let cal = Calendar.current
+        // Ora limite del giorno in cui è iniziata la sessione (solo se iniziata prima)
+        if let deadline = cal.date(bySettingHour: hardStopHour, minute: 0, second: 0, of: started),
+           started < deadline, now >= deadline {
+            finishDay(automatic: true)
+            return
+        }
+        // Fermo da un'ora, con la sosta iniziata dopo le 15 (così un pranzo lungo
+        // non chiude la giornata), oppure fermo da due ore a qualunque ora.
+        if let since = stationarySince {
+            let still = now.timeIntervalSince(since)
+            let lateStop = cal.component(.hour, from: since) >= autoEndEarliestHour
+            if (lateStop && still >= autoEndAfterStill) || still >= 2 * autoEndAfterStill {
+                finishDay(automatic: true)
+            }
+        }
+    }
+
+    private func notifyVerdict(_ s: DaySummary) {
+        let content = UNMutableNotificationContent()
+        content.title = "\(s.verdict.emoji) \(s.verdict.title)"
+        content.body = "\(s.verdict.score)/100 · \(s.runs) discese · \(Int(s.verticalDown)) m di dislivello. \(s.verdict.comment)"
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "verdict-\(UUID().uuidString)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
     }
 
     /// Scrive su disco quello che è in memoria. Chiamalo anche quando l'app va in background.
@@ -145,6 +211,7 @@ final class Tracker: NSObject, ObservableObject {
     private func phaseChanged(to p: SkiPhase) {
         phase = p
         applyMode(p)
+        stationarySince = (p == .stationary) ? Date() : nil
         if p == .stationary { detector.lastGPSSpeed = -1 } // da fermi la velocità GPS non si aggiorna
     }
 
@@ -178,6 +245,7 @@ final class Tracker: NSObject, ObservableObject {
             pendingBaro.append(BaroSample(time: Date(), relativeAltitude: rel, pressureKPa: kPa))
             if pendingBaro.count >= baroBatch { flush() }
         }
+        checkAutoEnd()
     }
 
     private func startActivity() {

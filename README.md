@@ -1,5 +1,7 @@
 # Ski Like (iOS)
 
+Ti segue per tutta la giornata di sci e alla fine ti dà il **verdetto**.
+
 Tracker per lo sci, offline e a basso consumo. Usa solo framework Apple:
 CoreLocation, CoreMotion, SQLite di sistema e SwiftUI.
 **Nessuna dipendenza esterna e nessuna licenza.**
@@ -33,11 +35,46 @@ I test di `PhaseDetector` simulano il barometro e girano anche sul simulatore.
 SkiLike/
   App/          entry point SwiftUI e schermata principale
   Tracking/     Tracker (GPS + sensori) e PhaseDetector (logica delle fasi)
+  Analysis/     DayAnalyzer (statistiche) e VerdictMaker (punteggio e frase)
   Storage/      TrackStore su SQLite di sistema
   Export/       export GPX
-SkiLikeTests/    test della logica delle fasi
+SkiLikeTests/    test delle fasi e del verdetto
 project.yml     definizione del progetto Xcode (XcodeGen)
 ```
+
+## Il verdetto di fine giornata
+
+A fine giornata l'app calcola: discese, risalite, dislivello (dal barometro), distanza in pista,
+velocità massima e media, tempo sugli sci, sugli impianti e da fermo, discesa più lunga.
+
+**Punteggio 0–100:**
+
+| Voce | Peso | Punteggio pieno a |
+|---|---|---|
+| Dislivello in discesa | 40 | 8.000 m |
+| Numero di discese | 20 | 20 |
+| Efficienza (tempo in discesa / tempo totale) | 20 | 35% |
+| Velocità massima | 20 | 80 km/h |
+
+| Punteggio | Verdetto |
+|---|---|
+| 85–100 | 🏆 Leggenda della neve |
+| 70–84 | 🥇 Giornata da campione |
+| 50–69 | ⛷️ Bella sciata |
+| 30–49 | 🙂 Giornata tranquilla |
+| 0–29 | ☕️ Più rifugio che piste |
+
+Si tara in `VerdictMaker` (`DayAnalyzer.swift`).
+
+**Quando finisce la giornata:**
+- premendo **Fine giornata**, oppure in automatico se:
+  - sei fermo da 1 ora e la sosta è iniziata dopo le 15 (un pranzo lungo non chiude la giornata);
+  - sei fermo da 2 ore a qualunque ora;
+  - sono le 20.
+- In automatico arriva una **notifica locale** con il verdetto (funziona offline).
+
+La velocità massima è "robusta": conta il minimo su 3 campioni GPS consecutivi,
+così un singolo picco sbagliato non ti regala i 130 km/h.
 
 ## Come risparmia batteria
 
