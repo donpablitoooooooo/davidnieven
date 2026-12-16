@@ -52,8 +52,11 @@ enum PisteService {
         case http(status: Int, host: String)
         case incomplete(host: String)
         case badResponse(host: String)
+        case block(index: Int, total: Int, reason: String)
         var errorDescription: String? {
             switch self {
+            case let .block(index, total, reason):
+                return total > 1 ? "Blocco \(index) di \(total): \(reason)" : reason
             case let .badResponse(host):
                 return "OpenStreetMap (\(host)) ha risposto con una pagina di errore invece dei dati. Riprova tra un minuto."
             case let .incomplete(host):
@@ -132,7 +135,9 @@ enum PisteService {
         for (i, cell) in blocks.enumerated() {
             await progress(i, blocks.count)
             let box = String(format: "%.5f,%.5f,%.5f,%.5f", cell.south, cell.west, cell.north, cell.east)
-            let core = try await run("""
+            let core: OSMData
+            do {
+                core = try await run("""
             [out:json][timeout:90];
             (
               way["piste:type"="downhill"](\(box));
@@ -142,6 +147,10 @@ enum PisteService {
             );
             out geom;
             """)
+            } catch {
+                throw OverpassError.block(index: i + 1, total: blocks.count,
+                                          reason: error.localizedDescription)
+            }
             for f in core.features {
                 if seen.insert("\(f.kind.rawValue)/\(f.id)").inserted { out.features.append(f) }
             }
