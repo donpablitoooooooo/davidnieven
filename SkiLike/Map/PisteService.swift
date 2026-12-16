@@ -17,6 +17,16 @@ struct SkiFeature: Codable, Identifiable {
     }
 }
 
+/// Cima o paese, per le etichette.
+struct LabelFeature {
+    enum Kind: String { case peak, place }
+    let kind: Kind
+    let name: String
+    let ele: Int?        // cime: quota in metri
+    let rank: String?    // paesi: town, village, hamlet
+    let coord: Coord
+}
+
 /// Bosco, ghiacciaio, acqua o roccia, come poligoni.
 struct LandFeature {
     enum Kind: String { case forest, glacier, water, rock }
@@ -83,7 +93,13 @@ enum PisteService {
     }
 
     /// Piste, impianti e copertura del suolo in un'unica richiesta.
-    static func fetchAll(_ b: BBox) async throws -> (features: [SkiFeature], land: [LandFeature]) {
+    struct OSMData {
+        var features: [SkiFeature] = []
+        var land: [LandFeature] = []
+        var labels: [LabelFeature] = []
+    }
+
+    static func fetchAll(_ b: BBox) async throws -> OSMData {
         let box = String(format: "%.5f,%.5f,%.5f,%.5f", b.south, b.west, b.north, b.east)
         let query = """
         [out:json][timeout:120];
@@ -94,6 +110,8 @@ enum PisteService {
           way["landuse"="forest"](\(box));
           relation["natural"~"^(wood|glacier|water)$"](\(box));
           relation["landuse"="forest"](\(box));
+          node["natural"="peak"]["name"](\(box));
+          node["place"~"^(town|village|hamlet)$"]["name"](\(box));
         );
         out geom;
         """
@@ -133,6 +151,8 @@ enum PisteService {
             let type: String
             let id: Int64
             let tags: [String: String]?
+            let lat: Double?
+            let lon: Double?
             let geometry: [Coord?]?
             let members: [Member]?
         }
@@ -149,14 +169,28 @@ enum PisteService {
         try parseAll(data).features
     }
 
-    static func parseAll(_ data: Data) throws -> (features: [SkiFeature], land: [LandFeature]) {
+    static func parseAll(_ data: Data) throws -> OSMData {
         let response = try JSONDecoder().decode(OverpassResponse.self, from: data)
         var features: [SkiFeature] = []
         var land: [LandFeature] = []
+        var labels: [LabelFeature] = []
 
         for e in response.elements {
             let tags = e.tags ?? [:]
             let geometry = (e.geometry ?? []).compactMap { $0 }
+
+            if e.type == "node", let lat = e.lat, let lon = e.lon, let name = tags["name"] {
+                if tags["natural"] == "peak" {
+                    let ele = tags["ele"].flatMap { Double($0.replacingOccurrences(of: ",", with: ".")
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "0123456789.-").inverted)) }
+                    labels.append(LabelFeature(kind: .peak, name: name, ele: ele.map { Int($0.rounded()) },
+                                               rank: nil, coord: Coord(lat: lat, lon: lon)))
+                } else if let place = tags["place"] {
+                    labels.append(LabelFeature(kind: .place, name: name, ele: nil, rank: place,
+                                               coord: Coord(lat: lat, lon: lon)))
+                }
+                continue
+            }
 
             if e.type == "way", geometry.count > 1 {
                 if tags["piste:type"] == "downhill" {
@@ -182,7 +216,7 @@ enum PisteService {
                 }
             }
         }
-        return (features, land)
+        return OSMData(features: features, land: land, labels: labels)
     }
 
     static func landKind(_ tags: [String: String]) -> LandFeature.Kind? {

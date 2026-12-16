@@ -15,13 +15,37 @@ final class MapDataTests: XCTestCase {
 
     func testTilesCoverAllZoomsAndGrow() {
         let box = PisteService.BBox(south: 45.90, west: 7.60, north: 45.98, east: 7.72)
-        let tiles = DEMDownloader.tiles(for: box)
+        let tiles = DEMDownloader.tiles(for: box, zooms: 10...14)
         let zooms = Set(tiles.map(\.z))
         XCTAssertEqual(zooms, Set(10...14))
         let z13 = tiles.filter { $0.z == 13 }.count
         let z14 = tiles.filter { $0.z == 14 }.count
         XCTAssertGreaterThan(z14, z13)
         XCTAssertEqual(Set(tiles).count, tiles.count, "nessuna tile doppia")
+    }
+
+    func testZoomsStepDownForLargeAreas() {
+        let small = PisteService.BBox(south: 42.56, west: 0.52, north: 42.60, east: 0.58)   // ~4 km
+        let large = PisteService.BBox(south: 42.30, west: 0.30, north: 42.90, east: 0.90)   // ~60 km
+        XCTAssertEqual(DEMDownloader.zooms(for: small, source: DEMDownloader.mapterhorn).upperBound, 16)
+        XCTAssertLessThan(DEMDownloader.zooms(for: large, source: DEMDownloader.mapterhorn).upperBound, 16)
+        XCTAssertLessThanOrEqual(
+            DEMDownloader.tiles(for: large, zooms: DEMDownloader.zooms(for: large, source: DEMDownloader.mapterhorn).upperBound...DEMDownloader.zooms(for: large, source: DEMDownloader.mapterhorn).upperBound).count,
+            DEMDownloader.maxTilesAtTopZoom)
+    }
+
+    func testParsesPeaksAndVillages() throws {
+        let json = """
+        { "elements": [
+          { "type": "node", "id": 1, "lat": 42.55, "lon": 0.55, "tags": { "natural": "peak", "name": "Tuca de Cerler", "ele": "2409 m" } },
+          { "type": "node", "id": 2, "lat": 42.59, "lon": 0.54, "tags": { "place": "village", "name": "Cerler" } },
+          { "type": "node", "id": 3, "lat": 42.59, "lon": 0.54, "tags": { "natural": "peak" } }
+        ] }
+        """
+        let r = try PisteService.parseAll(Data(json.utf8))
+        XCTAssertEqual(r.labels.count, 2, "una cima senza nome non serve")
+        XCTAssertEqual(r.labels.first { $0.kind == .peak }?.ele, 2409)
+        XCTAssertEqual(r.labels.first { $0.kind == .place }?.rank, "village")
     }
 
     // MARK: - OSM: copertura del suolo

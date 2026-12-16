@@ -98,9 +98,7 @@ struct DownloadSheet: View {
     private var box: PisteService.BBox { PisteService.BBox(center: place.coordinate, radiusKm: radiusKm) }
 
     private var estimate: String {
-        let tiles = AreaStore.estimatedTiles(for: box)
-        let bytes = Int64(tiles * DEMDownloader.averageTileBytes)
-        return "al massimo circa \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+        "al massimo circa \(ByteCountFormatter.string(fromByteCount: AreaStore.estimatedBytes(for: box), countStyle: .file))"
     }
 
     var body: some View {
@@ -124,7 +122,7 @@ struct DownloadSheet: View {
                 .pickerStyle(.segmented)
                 .disabled(progress != nil)
 
-                Text("Scarica terreno 3D, piste, impianti, boschi e ghiacciai. Poi la mappa funziona anche senza rete. Dimensione \(estimate): l'area viene ristretta a dove ci sono davvero le piste.")
+                Text("Scarica terreno 3D ad alta risoluzione, piste, impianti, boschi, cime e paesi. Poi la mappa funziona anche senza rete. Dimensione \(estimate): l'area viene ristretta a dove ci sono davvero le piste.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
 
                 if let progress {

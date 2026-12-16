@@ -23,6 +23,9 @@ struct AreaMeta: Codable {
     let bounds: [Double]   // [ovest, sud, est, nord]
     let demMinZoom: Int
     let demMaxZoom: Int
+    let demPath: String        // es. "dem/{z}/{x}/{y}.webp"
+    let demTileSize: Int
+    let demAttribution: String
 }
 
 enum AreaError: LocalizedError {
@@ -35,7 +38,7 @@ enum AreaError: LocalizedError {
 }
 
 /// Le mappe offline. Ogni area è una cartella in `Application Support/areas/<id>/`:
-///   meta.json, pistes.geojson, landcover.geojson, dem/{z}/{x}/{y}.png
+///   meta.json, pistes.geojson, landcover.geojson, labels.geojson, dem/{z}/{x}/{y}.webp|png
 @MainActor
 final class AreaStore: ObservableObject {
     @Published private(set) var areas: [SkiArea] = []
@@ -68,9 +71,12 @@ final class AreaStore: ObservableObject {
         areas.first { $0.bbox.contains(c) }
     }
 
-    /// Stima del numero di tile di terreno per un'area.
-    static func estimatedTiles(for box: PisteService.BBox) -> Int {
-        DEMDownloader.tiles(for: box.expanded(by: 0.02)).count
+    /// Stima prudente dei byte del terreno per un'area (prima di sapere dove sono le piste).
+    static func estimatedBytes(for box: PisteService.BBox) -> Int64 {
+        let source = DEMDownloader.mapterhorn
+        let tiles = DEMDownloader.tiles(for: box.expanded(by: 0.02),
+                                        zooms: DEMDownloader.zooms(for: box.expanded(by: 0.02), source: source))
+        return Int64(tiles.count * source.averageTileBytes)
     }
 
     /// Scarica tutto quello che serve per vedere l'area offline in 3D.
@@ -91,23 +97,34 @@ final class AreaStore: ObservableObject {
         do {
             try GeoJSON.pistes(osm.features).write(to: dir.appendingPathComponent("pistes.geojson"))
             try GeoJSON.land(osm.land).write(to: dir.appendingPathComponent("landcover.geojson"))
+            try GeoJSON.labels(osm.labels).write(to: dir.appendingPathComponent("labels.geojson"))
 
-            let tiles = DEMDownloader.tiles(for: mapBox)
-            progress(0.1, "Terreno 3D: 0/\(tiles.count)")
-            let bytes = try await DEMDownloader.download(tiles, to: dir.appendingPathComponent("dem")) { done in
-                progress(0.1 + 0.9 * Double(done) / Double(max(tiles.count, 1)), "Terreno 3D: \(done)/\(tiles.count)")
+            // Terreno: Mapterhorn (alta risoluzione); se non risponde, Terrain Tiles AWS
+            let demDir = dir.appendingPathComponent("dem")
+            let dem: DEMResult
+            do {
+                dem = try await downloadDEM(mapBox, source: DEMDownloader.mapterhorn, to: demDir, progress: progress)
+            } catch {
+                print("[dem] Mapterhorn non disponibile (\(error.localizedDescription)), uso AWS")
+                try? FileManager.default.removeItem(at: demDir)
+                dem = try await downloadDEM(mapBox, source: DEMDownloader.awsTerrarium, to: demDir, progress: progress)
             }
+            let tileCount = dem.tiles
+            let bytes = dem.bytes
 
             let meta = AreaMeta(bounds: [mapBox.west, mapBox.south, mapBox.east, mapBox.north],
-                                demMinZoom: DEMDownloader.zooms.lowerBound,
-                                demMaxZoom: DEMDownloader.zooms.upperBound)
+                                demMinZoom: DEMDownloader.minZoom,
+                                demMaxZoom: dem.maxZoom,
+                                demPath: "dem/{z}/{x}/{y}.\(dem.source.fileExtension)",
+                                demTileSize: dem.source.tileSize,
+                                demAttribution: dem.source.attribution)
             try JSONEncoder().encode(meta).write(to: dir.appendingPathComponent("meta.json"))
 
             let area = SkiArea(id: id, name: name, subtitle: subtitle,
                                south: mapBox.south, west: mapBox.west, north: mapBox.north, east: mapBox.east,
                                pistes: osm.features.filter { $0.kind == .piste }.count,
                                lifts: osm.features.filter { $0.kind == .lift }.count,
-                               demTiles: tiles.count, bytes: bytes, downloadedAt: Date())
+                               demTiles: tileCount, bytes: bytes, downloadedAt: Date())
             areas.insert(area, at: 0)
             saveIndex()
             return area
@@ -115,6 +132,41 @@ final class AreaStore: ObservableObject {
             try? FileManager.default.removeItem(at: dir)   // niente aree a metà
             throw error
         }
+    }
+
+    private struct DEMResult {
+        let source: DEMDownloader.Source
+        let maxZoom: Int
+        let tiles: Int
+        let bytes: Int64
+    }
+
+    /// Scarica il terreno un livello di zoom alla volta. Se i livelli più dettagliati non esistono
+    /// per quella zona (404 oltre z12), si ferma all'ultimo livello completo.
+    private func downloadDEM(_ box: PisteService.BBox, source: DEMDownloader.Source, to dir: URL,
+                             progress: @escaping @MainActor (Double, String) -> Void) async throws -> DEMResult {
+        let zooms = DEMDownloader.zooms(for: box, source: source)
+        let total = DEMDownloader.tiles(for: box, zooms: zooms).count
+        var done = 0, bytes: Int64 = 0, maxZoom = zooms.lowerBound
+        progress(0.1, "Terreno 3D (\(source.name)): 0/\(total)")
+
+        for z in zooms {
+            let level = DEMDownloader.tiles(for: box, zooms: z...z)
+            let before = done
+            do {
+                bytes += try await DEMDownloader.download(level, from: source, to: dir) { n in
+                    let current = before + n
+                    progress(0.1 + 0.9 * Double(current) / Double(max(total, 1)),
+                             "Terreno 3D (\(source.name)): \(current)/\(total)")
+                }
+            } catch DEMError.http(let status, _) where status == 404 && z > 12 {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(z)"))
+                break   // nessun dato più dettagliato qui: MapLibre ingrandisce il livello precedente
+            }
+            done += level.count
+            maxZoom = z
+        }
+        return DEMResult(source: source, maxZoom: maxZoom, tiles: done, bytes: bytes)
     }
 
     func delete(_ area: SkiArea) {

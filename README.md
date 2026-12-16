@@ -92,8 +92,11 @@ Perché non MapLibre nativo: MapLibre Native per iOS non supporta ancora il terr
 1. Scheda **Esplora**: cerca una stazione o una zona ("Cervinia", "Val Gardena"), autocompletamento Apple.
 2. Scegli il raggio (5, 10 o 20 km) e premi **Scarica**. L'app scarica:
    - piste, impianti, boschi, ghiacciai, laghi e roccia da **OpenStreetMap** (API Overpass);
-   - il **terreno** come tile Terrarium dai **Terrain Tiles di AWS Open Data**, zoom 10–14
-     (gratuite, senza chiave, attribuzione Mapzen/AWS).
+   - cime e paesi con nome (OSM), per le etichette;
+   - il **terreno** da **Mapterhorn** (tile Terrarium WebP 512 px, Copernicus 30 m + LiDAR nazionali
+     ad alta risoluzione in Europa), fino a z16 per le aree piccole; se Mapterhorn non risponde,
+     **Terrain Tiles di AWS** (circa 30 m). Il download va un livello di zoom alla volta e si ferma
+     dove la zona non ha dati più dettagliati.
    L'area viene ristretta a dove ci sono davvero piste e impianti, più un margine di montagna.
 3. La stazione finisce in **Le tue mappe offline**: aprila e navigala in 3D (inclinazione, rotazione,
    bussola, 2D/3D). Tocca una pista o un impianto per vederne nome e difficoltà. Scorri per cancellarla.
@@ -107,7 +110,7 @@ di scaricare la zona della giornata (serve la rete solo quella volta).
 ### Dati su disco
 
 `Application Support/areas/<id>/`: `meta.json`, `pistes.geojson`, `landcover.geojson`, `dem/{z}/{x}/{y}.png`.
-Una stazione di 10 km pesa in genere qualche decina di MB, quasi tutto terreno.
+Una stazione pesa in genere qualche decina di MB, quasi tutto terreno. I nomi sulla mappa sono disegnati con i font del telefono: nessun file di font da scaricare.
 
 ### Provare la pagina della mappa senza iPhone
 
@@ -156,6 +159,5 @@ Il file è accessibile anche a schermo bloccato, purché il telefono sia stato s
 
 1. **Map matching** della traccia sulle piste e sugli impianti scaricati: nome di ogni discesa
    e risalite "raddrizzate" sul tracciato dell'impianto.
-2. **Etichette** sulla mappa (nomi di piste e cime): servono i font (glyph) inclusi nell'app.
-3. **Satellite offline**: da valutare una fonte di immagini che permetta il download per l'uso offline.
-4. Verdetto: tono e pesi da rivedere dopo la prima giornata sulla neve.
+2. **Pendenza delle piste** colorata (come OpenSkiMap), calcolata dal terreno.
+3. Verdetto: tono e pesi da rivedere dopo la prima giornata sulla neve.

@@ -19,6 +19,15 @@ enum GeoJSON {
         })
     }
 
+    static func labels(_ labels: [LabelFeature]) -> Data {
+        collection(labels.map { l in
+            var props: [String: Any] = ["kind": l.kind.rawValue, "name": l.name]
+            if let e = l.ele { props["ele"] = e }
+            if let r = l.rank { props["rank"] = r }
+            return feature(props, ["type": "Point", "coordinates": [l.coord.lon, l.coord.lat]])
+        })
+    }
+
     /// La traccia di una giornata, un LineString per ogni discesa o risalita.
     static func track(_ points: [TrackPoint]) -> Data {
         let segments = DayAnalyzer.segments(points).filter { $0.phase != .stationary && $0.points.count > 1 }

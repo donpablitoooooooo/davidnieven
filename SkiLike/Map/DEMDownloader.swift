@@ -1,8 +1,5 @@
 import Foundation
 
-/// Scarica le tile di quota (formato Terrarium) dai Terrain Tiles su AWS Open Data:
-/// gratuite, senza chiave, uso libero con attribuzione.
-/// https://registry.opendata.aws/terrain-tiles/
 enum DEMError: LocalizedError {
     case http(status: Int, tile: String)
     var errorDescription: String? {
@@ -12,15 +9,53 @@ enum DEMError: LocalizedError {
     }
 }
 
+/// Scarica le tile di quota (codifica Terrarium) per l'uso offline.
 enum DEMDownloader {
     struct Tile: Hashable {
         let z, x, y: Int
     }
 
-    static let zooms = 10...14
-    static let urlTemplate = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/%d/%d/%d.png"
-    static let averageTileBytes = 70_000   // per la stima prima del download
+    /// Una sorgente di tile di quota.
+    struct Source {
+        let name: String
+        let urlTemplate: String     // con {z} {x} {y}
+        let fileExtension: String
+        let tileSize: Int
+        let maxZoom: Int
+        let attribution: String
+        let averageTileBytes: Int   // per le stime
+    }
+
+    /// Mapterhorn: Copernicus 30 m nel mondo + LiDAR nazionali ad alta risoluzione in Europa
+    /// (Spagna, Francia, Italia, Austria, Svizzera…). https://mapterhorn.com
+    static let mapterhorn = Source(
+        name: "Mapterhorn",
+        urlTemplate: "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
+        fileExtension: "webp", tileSize: 512, maxZoom: 16,
+        attribution: "<a href=\"https://mapterhorn.com/attribution\">© Mapterhorn</a>",
+        averageTileBytes: 150_000)
+
+    /// Terrain Tiles su AWS Open Data (Mapzen): riserva, circa 30 m in Europa.
+    static let awsTerrarium = Source(
+        name: "Terrain Tiles AWS",
+        urlTemplate: "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+        fileExtension: "png", tileSize: 256, maxZoom: 14,
+        attribution: "Terreno: Terrain Tiles (Mapzen/AWS)",
+        averageTileBytes: 70_000)
+
+    static let minZoom = 10
+    /// Oltre questo numero di tile al livello più dettagliato si scende di un livello.
+    static let maxTilesAtTopZoom = 600
     static let maxInFlight = 8
+
+    /// Livelli di zoom da scaricare: il più dettagliato possibile, ma senza esagerare con le aree grandi.
+    static func zooms(for box: PisteService.BBox, source: Source) -> ClosedRange<Int> {
+        var top = source.maxZoom
+        while top > minZoom + 2, tiles(for: box, zooms: top...top).count > maxTilesAtTopZoom {
+            top -= 1
+        }
+        return minZoom...top
+    }
 
     /// Coordinate di tile Web Mercator (schema XYZ) del punto.
     static func tileXY(lat: Double, lon: Double, z: Int) -> (x: Int, y: Int) {
@@ -32,7 +67,7 @@ enum DEMDownloader {
         return (min(max(x, 0), maxIndex), min(max(y, 0), maxIndex))
     }
 
-    static func tiles(for b: PisteService.BBox, zooms: ClosedRange<Int> = zooms) -> [Tile] {
+    static func tiles(for b: PisteService.BBox, zooms: ClosedRange<Int>) -> [Tile] {
         zooms.flatMap { z -> [Tile] in
             let nw = tileXY(lat: b.north, lon: b.west, z: z)
             let se = tileXY(lat: b.south, lon: b.east, z: z)
@@ -40,8 +75,8 @@ enum DEMDownloader {
         }
     }
 
-    /// Scarica le tile in `dir/z/x/y.png`, 8 alla volta. Restituisce i byte totali.
-    static func download(_ tiles: [Tile], to dir: URL,
+    /// Scarica le tile in `dir/z/x/y.ext`, 8 alla volta. Restituisce i byte totali.
+    static func download(_ tiles: [Tile], from source: Source, to dir: URL,
                          progress: @MainActor (Int) -> Void) async throws -> Int64 {
         var done = 0
         var bytes: Int64 = 0
@@ -49,7 +84,7 @@ enum DEMDownloader {
             var next = 0
             while next < min(maxInFlight, tiles.count) {
                 let t = tiles[next]
-                group.addTask { try await fetch(t, to: dir) }
+                group.addTask { try await fetch(t, from: source, to: dir) }
                 next += 1
             }
             while let b = try await group.next() {
@@ -58,7 +93,7 @@ enum DEMDownloader {
                 await progress(done)
                 if next < tiles.count {
                     let t = tiles[next]
-                    group.addTask { try await fetch(t, to: dir) }
+                    group.addTask { try await fetch(t, from: source, to: dir) }
                     next += 1
                 }
             }
@@ -66,16 +101,23 @@ enum DEMDownloader {
         return bytes
     }
 
-    private static func fetch(_ t: Tile, to dir: URL) async throws -> Int64 {
-        let file = dir.appendingPathComponent("\(t.z)/\(t.x)/\(t.y).png")
+    private static func fetch(_ t: Tile, from source: Source, to dir: URL) async throws -> Int64 {
+        let file = dir.appendingPathComponent("\(t.z)/\(t.x)/\(t.y).\(source.fileExtension)")
         if let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber {
             return size.int64Value   // già scaricata
         }
-        guard let url = URL(string: String(format: urlTemplate, t.z, t.x, t.y)) else { throw URLError(.badURL) }
+        let urlString = source.urlTemplate
+            .replacingOccurrences(of: "{z}", with: "\(t.z)")
+            .replacingOccurrences(of: "{x}", with: "\(t.x)")
+            .replacingOccurrences(of: "{y}", with: "\(t.y)")
+        guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.setValue("SkiLike/0.1 (iOS app; github.com/donpablitoooooooo/davidnieven)", forHTTPHeaderField: "User-Agent")
+
         var lastError: Error = URLError(.unknown)
         for attempt in 0..<3 {
             do {
-                let (data, resp) = try await URLSession.shared.data(from: url)
+                let (data, resp) = try await URLSession.shared.data(for: req)
                 let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 guard status == 200 else { throw DEMError.http(status: status, tile: "\(t.z)/\(t.x)/\(t.y)") }
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
