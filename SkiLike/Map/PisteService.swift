@@ -105,37 +105,72 @@ enum PisteService {
         var labels: [LabelFeature] = []
     }
 
-    /// Due richieste: piste, impianti ed etichette (indispensabili), poi boschi, ghiacciai, acqua e roccia.
-    /// I poligoni del suolo sono la parte pesante: se quella richiesta fallisce la mappa si scarica lo stesso.
-    static func fetchAll(_ b: BBox) async throws -> OSMData {
-        let box = String(format: "%.5f,%.5f,%.5f,%.5f", b.south, b.west, b.north, b.east)
-        var data = try await run("""
-        [out:json][timeout:90];
-        (
-          way["piste:type"="downhill"](\(box));
-          way["aerialway"](\(box));
-          node["natural"="peak"]["name"](\(box));
-          node["place"~"^(town|village|hamlet)$"]["name"](\(box));
-        );
-        out geom;
-        """)
-        do {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)   // il server principale accetta poche richieste di fila
-            let land = try await run("""
+    /// Lato massimo di un blocco (circa 10 km): oltre, i server pubblici rispondono con errori o pagine vuote.
+    static let cellLat = 0.1
+    static let cellLon = 0.14
+
+    /// L'area divisa in blocchi abbastanza piccoli per Overpass.
+    static func cells(_ b: BBox) -> [BBox] {
+        let rows = max(1, Int((b.latSpan / cellLat).rounded(.up)))
+        let cols = max(1, Int((b.lonSpan / cellLon).rounded(.up)))
+        let dLat = b.latSpan / Double(rows), dLon = b.lonSpan / Double(cols)
+        return (0..<rows).flatMap { r in
+            (0..<cols).map { c in
+                BBox(south: b.south + Double(r) * dLat, west: b.west + Double(c) * dLon,
+                     north: b.south + Double(r + 1) * dLat, east: b.west + Double(c + 1) * dLon)
+            }
+        }
+    }
+
+    /// Scarica l'area un blocco alla volta. Per ogni blocco due richieste: piste, impianti ed etichette
+    /// (indispensabili), poi boschi, ghiacciai, acqua e roccia (la parte pesante: se fallisce si va avanti senza).
+    /// Le vie a cavallo di due blocchi arrivano due volte: si tengono una volta sola.
+    static func fetchAll(_ b: BBox, progress: @MainActor (Int, Int) -> Void = { _, _ in }) async throws -> OSMData {
+        let blocks = cells(b)
+        var out = OSMData()
+        var seen = Set<String>()
+        for (i, cell) in blocks.enumerated() {
+            await progress(i, blocks.count)
+            let box = String(format: "%.5f,%.5f,%.5f,%.5f", cell.south, cell.west, cell.north, cell.east)
+            let core = try await run("""
             [out:json][timeout:90];
             (
-              way["natural"~"^(wood|glacier|water|bare_rock|scree)$"](\(box));
-              way["landuse"="forest"](\(box));
-              relation["natural"~"^(wood|glacier|water)$"](\(box));
-              relation["landuse"="forest"](\(box));
+              way["piste:type"="downhill"](\(box));
+              way["aerialway"](\(box));
+              node["natural"="peak"]["name"](\(box));
+              node["place"~"^(town|village|hamlet)$"]["name"](\(box));
             );
             out geom;
             """)
-            data.land = land.land
-        } catch {
-            print("[overpass] boschi e ghiacciai non scaricati: \(error.localizedDescription)")
+            for f in core.features where seen.insert("\(f.kind.rawValue)/\(f.id)").inserted {
+                out.features.append(f)
+            }
+            for l in core.labels where seen.insert("label/\(l.name)/\(l.coord.lat)/\(l.coord.lon)").inserted {
+                out.labels.append(l)
+            }
+
+            try? await Task.sleep(nanoseconds: 1_000_000_000)   // il server principale accetta poche richieste di fila
+            do {
+                let land = try await run("""
+                [out:json][timeout:90];
+                (
+                  way["natural"~"^(wood|glacier|water|bare_rock|scree)$"](\(box));
+                  way["landuse"="forest"](\(box));
+                  relation["natural"~"^(wood|glacier|water)$"](\(box));
+                  relation["landuse"="forest"](\(box));
+                );
+                out geom;
+                """)
+                for r in land.land {
+                    let key = "land/\(r.kind.rawValue)/\(r.ring.count)/\(r.ring[0].lat)/\(r.ring[0].lon)"
+                    if seen.insert(key).inserted { out.land.append(r) }
+                }
+            } catch {
+                print("[overpass] blocco \(i + 1): boschi e ghiacciai non scaricati: \(error.localizedDescription)")
+            }
         }
-        return data
+        await progress(blocks.count, blocks.count)
+        return out
     }
 
     /// Esegue una query sui server Overpass, in ordine, finché uno risponde bene.

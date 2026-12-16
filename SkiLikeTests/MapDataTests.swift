@@ -130,4 +130,15 @@ final class MapDataTests: XCTestCase {
         XCTAssertEqual(i, PisteService.BBox(south: 0.5, west: 0, north: 1, east: 0.5))
         XCTAssertNil(a.intersection(PisteService.BBox(south: 2, west: 2, north: 3, east: 3)))
     }
+
+    func testBigAreaIsSplitIntoBlocks() {
+        let small = PisteService.BBox(center: .init(latitude: 46.47, longitude: 10.37), radiusKm: 5)
+        XCTAssertEqual(PisteService.cells(small).count, 1)
+        let big = PisteService.BBox(center: .init(latitude: 46.47, longitude: 10.37), radiusKm: 20)
+        let blocks = PisteService.cells(big)
+        XCTAssertEqual(blocks.count, 16)
+        XCTAssertTrue(blocks.allSatisfy { $0.latSpan <= PisteService.cellLat + 1e-9 && $0.lonSpan <= PisteService.cellLon + 1e-9 })
+        XCTAssertEqual(blocks.first?.south ?? .nan, big.south, accuracy: 1e-9)
+        XCTAssertEqual(blocks.last?.east ?? .nan, big.east, accuracy: 1e-9)
+    }
 }

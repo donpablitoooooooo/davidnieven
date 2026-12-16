@@ -83,7 +83,10 @@ final class AreaStore: ObservableObject {
     func download(name: String, subtitle: String, searchBox: PisteService.BBox, requirePistes: Bool,
                   progress: @escaping @MainActor (Double, String) -> Void) async throws -> SkiArea {
         progress(0.02, "Piste, impianti e boschi…")
-        let raw = try await PisteService.fetchAll(searchBox)
+        let raw = try await PisteService.fetchAll(searchBox) { done, total in
+            progress(0.02 + 0.08 * Double(done) / Double(max(total, 1)),
+                     "Piste, impianti e boschi: blocco \(min(done + 1, total))/\(total)")
+        }
 
         // Area della mappa: dove ci sono piste e impianti, con un margine di montagna attorno,
         // ma mai fuori dal quadrato scelto. Overpass restituisce per intero le vie che toccano
