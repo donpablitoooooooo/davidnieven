@@ -51,6 +51,11 @@ struct ExploreView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
+                        .contextMenu {
+                            Button(role: .destructive) { store.delete(area) } label: {
+                                Label("Elimina mappa", systemImage: "trash")
+                            }
+                        }
                     }
                     .onDelete { offsets in
                         let doomed = offsets.map { store.areas[$0] }
@@ -59,6 +64,9 @@ struct ExploreView: View {
                 }
             }
             .navigationTitle("Esplora")
+            .toolbar {
+                if !store.areas.isEmpty { EditButton() }   // "Modifica": compare il pulsante rosso per eliminare
+            }
             .searchable(text: $search.query, prompt: "Stazione o zona")
             .sheet(item: $pending) { place in
                 DownloadSheet(place: place)
