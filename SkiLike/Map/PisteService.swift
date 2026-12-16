@@ -51,8 +51,11 @@ enum PisteService {
     enum OverpassError: LocalizedError {
         case http(status: Int, host: String)
         case incomplete(host: String)
+        case badResponse(host: String)
         var errorDescription: String? {
             switch self {
+            case let .badResponse(host):
+                return "OpenStreetMap (\(host)) ha risposto con una pagina di errore invece dei dati. Riprova tra un minuto."
             case let .incomplete(host):
                 return "OpenStreetMap (\(host)): l'area è troppo grande per il server. Scegli un raggio più piccolo."
             case let .http(status, host):
@@ -106,7 +109,7 @@ enum PisteService {
     /// I poligoni del suolo sono la parte pesante: se quella richiesta fallisce la mappa si scarica lo stesso.
     static func fetchAll(_ b: BBox) async throws -> OSMData {
         let box = String(format: "%.5f,%.5f,%.5f,%.5f", b.south, b.west, b.north, b.east)
-        var data = try parseAll(try await run("""
+        var data = try await run("""
         [out:json][timeout:90];
         (
           way["piste:type"="downhill"](\(box));
@@ -115,9 +118,10 @@ enum PisteService {
           node["place"~"^(town|village|hamlet)$"]["name"](\(box));
         );
         out geom;
-        """))
+        """)
         do {
-            let land = try parseAll(try await run("""
+            try? await Task.sleep(nanoseconds: 1_000_000_000)   // il server principale accetta poche richieste di fila
+            let land = try await run("""
             [out:json][timeout:90];
             (
               way["natural"~"^(wood|glacier|water|bare_rock|scree)$"](\(box));
@@ -126,7 +130,7 @@ enum PisteService {
               relation["landuse"="forest"](\(box));
             );
             out geom;
-            """))
+            """)
             data.land = land.land
         } catch {
             print("[overpass] boschi e ghiacciai non scaricati: \(error.localizedDescription)")
@@ -135,7 +139,7 @@ enum PisteService {
     }
 
     /// Esegue una query sui server Overpass, in ordine, finché uno risponde bene.
-    private static func run(_ query: String) async throws -> Data {
+    private static func run(_ query: String) async throws -> OSMData {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let body = Data(("data=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).utf8)
@@ -163,7 +167,13 @@ enum PisteService {
                     print("[overpass] \(host) → \(remark)")
                     throw OverpassError.incomplete(host: host)
                 }
-                return data
+                // A volte arriva 200 con una pagina HTML o XML di errore al posto del JSON: si prova il server successivo
+                do {
+                    return try parseAll(data)
+                } catch {
+                    print("[overpass] \(host) → risposta non JSON: \(String(decoding: data.prefix(300), as: UTF8.self))")
+                    throw OverpassError.badResponse(host: host)
+                }
             } catch {
                 lastError = error   // prova il server successivo
             }
@@ -176,7 +186,7 @@ enum PisteService {
     // MARK: - Parsing della risposta Overpass (`out geom;`)
 
     private struct OverpassResponse: Decodable {
-        let elements: [Element]
+        let elements: [Lossy<Element>]   // un elemento strano non deve far fallire tutta la risposta
         struct Element: Decodable {
             let type: String
             let id: Int64
@@ -193,6 +203,11 @@ enum PisteService {
         }
     }
 
+    private struct Lossy<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
+
     private static let ignoredLifts: Set<String> = ["goods", "zip_line", "pylon", "station"]
 
     static func parse(_ data: Data) throws -> [SkiFeature] {
@@ -205,7 +220,7 @@ enum PisteService {
         var land: [LandFeature] = []
         var labels: [LabelFeature] = []
 
-        for e in response.elements {
+        for e in response.elements.compactMap(\.value) {
             let tags = e.tags ?? [:]
             let geometry = (e.geometry ?? []).compactMap { $0 }
 
