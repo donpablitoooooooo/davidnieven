@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var tracker: Tracker
+    @EnvironmentObject private var areas: AreaStore
     @State private var exportURL: URL?
     @State private var showSummary = false
 
@@ -55,6 +56,7 @@ struct ContentView: View {
                     SummaryView(summary: s, exportURL: exportURL, sessionId: tracker.lastSummarySession)
                 }
                 .environmentObject(tracker)
+                .environmentObject(areas)
                 .presentationDragIndicator(.visible)
             }
         }

@@ -36,11 +36,12 @@ SkiLike/
   App/          entry point SwiftUI e schermata principale
   Tracking/     Tracker (GPS + sensori) e PhaseDetector (logica delle fasi)
   Analysis/     DayAnalyzer (statistiche) e VerdictMaker (punteggio e frase)
-  Map/          DayMapView (mappa 3D della giornata), PisteService (piste OSM), pezzi comuni
-  Explore/      ricerca stazioni, download delle aree, mappe scaricate
+  Map/          SkiMapView (WebView + file locali), DEM, GeoJSON, piste OSM, mappa della giornata
+  Explore/      ricerca stazioni, download delle aree, mappe offline
+  Web/          pagina della mappa 3D (MapLibre GL JS)
   Storage/      TrackStore su SQLite di sistema
   Export/       export GPX
-SkiLikeTests/    test di fasi, verdetto e parsing delle piste
+SkiLikeTests/    test di fasi, verdetto, dati OSM, tile e GeoJSON
 project.yml     definizione del progetto Xcode (XcodeGen)
 ```
 
@@ -78,31 +79,41 @@ Si tara in `VerdictMaker` (`DayAnalyzer.swift`).
 La velocità massima è "robusta": conta il minimo su 3 campioni GPS consecutivi,
 così un singolo picco sbagliato non ti regala i 130 km/h.
 
-## La mappa della giornata
+## Mappe 3D offline
 
-Dalla schermata del verdetto, **Vedi la giornata sulla mappa**:
-- terreno **3D** satellitare di Apple (MapKit, gratuito); il pulsante 2D/3D passa alla mappa piatta;
-- **piste** colorate per difficoltà (verde, blu, rossa, nera, arancione freeride) e **impianti** tratteggiati,
-  presi da OpenStreetMap tramite l'API pubblica Overpass;
-- la **tua traccia** sopra: gialla in discesa, bianca tratteggiata in risalita.
+La mappa è **MapLibre GL JS** (licenza BSD, in `SkiLike/Web/`) dentro una `WKWebView`.
+La pagina legge solo file locali, serviti dall'app sullo schema `skimap://local/…`
+(`LocalFileSchemeHandler` in `Map/SkiMapView.swift`): **nessuna rete dopo il download**.
 
-Le piste vengono scaricate la prima volta che apri la mappa di una giornata (serve la rete, per esempio
-la sera in hotel) e poi restano in cache in `Application Support/pistes/`.
+Perché non MapLibre nativo: MapLibre Native per iOS non supporta ancora il terreno 3D, la versione JS sì.
 
-**Limite attuale:** il fondo mappa di Apple richiede la rete (ha solo una cache temporanea).
-Per un fondo mappa davvero offline il passo successivo è MapLibre Native (licenza BSD) con tile PMTiles
-scaricate in anticipo per la stazione.
+### Esplora: cerca e scarica (online)
 
-## Esplora: cerca e scarica le stazioni
+1. Scheda **Esplora**: cerca una stazione o una zona ("Cervinia", "Val Gardena"), autocompletamento Apple.
+2. Scegli il raggio (5, 10 o 20 km) e premi **Scarica**. L'app scarica:
+   - piste, impianti, boschi, ghiacciai, laghi e roccia da **OpenStreetMap** (API Overpass);
+   - il **terreno** come tile Terrarium dai **Terrain Tiles di AWS Open Data**, zoom 10–14
+     (gratuite, senza chiave, attribuzione Mapzen/AWS).
+   L'area viene ristretta a dove ci sono davvero piste e impianti, più un margine di montagna.
+3. La stazione finisce in **Le tue mappe offline**: aprila e navigala in 3D (inclinazione, rotazione,
+   bussola, 2D/3D). Tocca una pista o un impianto per vederne nome e difficoltà. Scorri per cancellarla.
 
-Scheda **Esplora**:
-1. cerca una stazione o una zona ("Cervinia", "Val Gardena"): autocompletamento Apple, serve la rete;
-2. scegli il raggio (5, 10 o 20 km) sull'anteprima e premi **Scarica**: piste e impianti OSM via Overpass;
-3. la stazione finisce in **Le tue mappe**: aprila per navigarla in 3D (2D/3D, bussola, inclinazione).
-   Scorri a sinistra per cancellarla.
+### La mappa della giornata
 
-Piste e impianti scaricati sono salvati in `Application Support/areas/` e si vedono offline.
-Il fondo mappa e il terreno 3D sono di Apple e richiedono la rete (vedi il limite sopra).
+Dal verdetto, **Vedi la giornata sulla mappa**: la traccia (gialla in discesa, bianca tratteggiata in
+risalita) sopra la mappa 3D della stazione scaricata che la contiene. Se non c'è, l'app propone
+di scaricare la zona della giornata (serve la rete solo quella volta).
+
+### Dati su disco
+
+`Application Support/areas/<id>/`: `meta.json`, `pistes.geojson`, `landcover.geojson`, `dem/{z}/{x}/{y}.png`.
+Una stazione di 10 km pesa in genere qualche decina di MB, quasi tutto terreno.
+
+### Provare la pagina della mappa senza iPhone
+
+La pagina si può aprire in un browser servendo una cartella con `app/` (= `SkiLike/Web`), `area/<id>/` e `tmp/`:
+`http://localhost:8000/app/index.html?area=<id>&track=<file>&mode=3d`.
+Sul telefono si ispeziona da Safari → Sviluppo (la WebView è `isInspectable`).
 
 ## Come risparmia batteria
 
@@ -143,9 +154,8 @@ Il file è accessibile anche a schermo bloccato, purché il telefono sia stato s
 
 ## Prossimi passi
 
-1. **Post-elaborazione** a fine giornata: smoothing (Kalman), segmentazione definitiva
-   con la quota barometrica, statistiche (dislivello, velocità massima, numero di discese).
-2. **Map matching** sulle piste e sugli impianti di OpenSkiMap (GeoJSON della stazione nel pacchetto dell'app)
-   per avere il nome della pista e "raddrizzare" le risalite sul tracciato dell'impianto.
-3. **Mappa offline** con MapLibre Native iOS (BSD) e tile PMTiles/MBTiles.
-   Si mostra solo a sessione ferma.
+1. **Map matching** della traccia sulle piste e sugli impianti scaricati: nome di ogni discesa
+   e risalite "raddrizzate" sul tracciato dell'impianto.
+2. **Etichette** sulla mappa (nomi di piste e cime): servono i font (glyph) inclusi nell'app.
+3. **Satellite offline**: da valutare una fonte di immagini che permetta il download per l'uso offline.
+4. Verdetto: tono e pesi da rivedere dopo la prima giornata sulla neve.

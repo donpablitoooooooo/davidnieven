@@ -1,75 +1,98 @@
 import SwiftUI
-import MapKit
 
-/// La giornata sulla mappa: terreno 3D, piste e impianti OSM, la tua traccia sopra.
+/// La giornata in 3D sopra la mappa offline della zona.
+/// Usa una stazione già scaricata da Esplora se contiene la traccia,
+/// altrimenti propone di scaricare la zona della giornata (serve la rete una volta).
 struct DayMapView: View {
     let sessionId: Int64
     @EnvironmentObject private var tracker: Tracker
+    @EnvironmentObject private var store: AreaStore
 
     @State private var points: [TrackPoint] = []
-    @State private var features: [SkiFeature] = []
-    @State private var position: MapCameraPosition = .automatic
-    @State private var show3D = true
-    @State private var status: String?
+    @State private var trackFile: String?
+    @State private var threeD = true
+    @State private var progress: Double?
+    @State private var progressText = ""
+    @State private var errorText: String?
 
-    private var segments: [DayAnalyzer.Segment] {
-        DayAnalyzer.segments(points).filter { $0.phase != .stationary && $0.points.count > 1 }
-    }
+    private var trackBox: PisteService.BBox? { PisteService.bbox(for: points, margin: 0.002) }
+    private var area: SkiArea? { trackBox.flatMap { store.area(containing: $0.center) } }
 
     var body: some View {
-        Map(position: $position) {
-            // Prima piste e impianti, poi la traccia sopra
-            FeatureLines(features: features)
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
-                let isLift = seg.phase == .lift
-                MapPolyline(coordinates: seg.points.map(\.coordinate))
-                    .stroke(isLift ? Color.white : Color.yellow,
-                            style: StrokeStyle(lineWidth: isLift ? 3 : 5, lineCap: .round,
-                                               lineJoin: .round, dash: isLift ? [6, 4] : []))
-            }
-            if let first = points.first {
-                Marker("Partenza", systemImage: "flag.fill", coordinate: first.coordinate)
-                    .tint(.green)
+        Group {
+            if let area, let trackFile {
+                SkiMapView(areaId: area.id, trackFile: trackFile, threeD: threeD)
+                    .ignoresSafeArea(edges: .bottom)
+            } else if points.isEmpty {
+                ContentUnavailableView("Nessun punto GPS", systemImage: "location.slash",
+                                       description: Text("In questa giornata non ci sono posizioni registrate."))
+            } else {
+                downloadPrompt
             }
         }
-        .mapStyle(show3D ? .hybrid(elevation: .realistic) : .standard(elevation: .flat))
-        .mapControls {
-            MapCompass()
-            MapPitchToggle()
-            MapScaleView()
-        }
-        .safeAreaInset(edge: .bottom) { MapLegend(showTrack: true, status: status) }
         .navigationTitle("La tua giornata")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button(show3D ? "2D" : "3D") {
-                show3D.toggle()
-                fitCamera()
+            if area != nil {
+                Button(threeD ? "2D" : "3D") { threeD.toggle() }
             }
         }
         .task {
             points = tracker.points(session: sessionId)
-            fitCamera()
-            await loadPistes()
+            trackFile = writeTrack()
         }
     }
 
-    private func fitCamera() {
-        guard let box = PisteService.bbox(for: points, margin: 0.003) else { return }
-        position = box.cameraPosition(threeD: show3D)
+    private var downloadPrompt: some View {
+        VStack(spacing: 16) {
+            ContentUnavailableView("Mappa 3D non ancora scaricata", systemImage: "mountain.2",
+                                   description: Text("Scarica terreno 3D e piste della zona di questa giornata. Serve la rete solo adesso, poi funziona offline."))
+            if let progress {
+                ProgressView(value: progress) { Text(progressText).font(.footnote) }
+                    .padding(.horizontal)
+            } else {
+                Button {
+                    Task { await downloadZone() }
+                } label: {
+                    Label("Scarica la zona", systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            if let errorText {
+                Text(errorText).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
+            }
+        }
+        .padding()
     }
 
-    private func loadPistes() async {
-        guard let box = PisteService.bbox(for: points) else {
-            status = "Nessun punto GPS in questa giornata."
-            return
-        }
-        status = "Carico piste e impianti…"
+    private func writeTrack() -> String? {
+        guard !points.isEmpty else { return nil }
+        let name = "track-\(sessionId).geojson"
+        let url = AreaStore.tmpDir.appendingPathComponent(name)
+        try? FileManager.default.createDirectory(at: AreaStore.tmpDir, withIntermediateDirectories: true)
         do {
-            features = try await PisteService.features(session: sessionId, bbox: box)
-            status = features.isEmpty ? "Nessuna pista OSM in quest'area." : nil
+            try GeoJSON.track(points).write(to: url, options: .atomic)
+            return name
         } catch {
-            status = "Piste non disponibili: serve la rete la prima volta."
+            errorText = "Traccia: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    private func downloadZone() async {
+        guard let box = trackBox else { return }
+        errorText = nil
+        progress = 0
+        defer { progress = nil }
+        let day = points.first?.time.formatted(date: .abbreviated, time: .omitted) ?? ""
+        do {
+            _ = try await store.download(name: "Giornata del \(day)", subtitle: "Zona di una giornata",
+                                         searchBox: box.expanded(by: 0.01), requirePistes: false) { value, text in
+                progress = value
+                progressText = text
+            }
+        } catch {
+            errorText = "Download non riuscito: \(error.localizedDescription)"
         }
     }
 }

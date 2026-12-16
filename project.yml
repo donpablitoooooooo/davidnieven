@@ -16,7 +16,12 @@ targets:
     type: application
     platform: iOS
     sources:
-      - SkiLike
+      - path: SkiLike
+        excludes:
+          - "Web/**"
+      - path: SkiLike/Web
+        type: folder          # copiata nel bundle come cartella "Web" (pagina della mappa 3D)
+        buildPhase: resources
     info:
       path: SkiLike/Resources/Info.plist
       properties:

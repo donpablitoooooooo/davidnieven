@@ -9,7 +9,7 @@ struct PendingPlace: Identifiable {
     let coordinate: CLLocationCoordinate2D
 }
 
-/// Cerca una stazione o una zona, scarica le sue piste, naviga le mappe scaricate.
+/// Cerca una stazione o una zona (online), scaricala, navigala in 3D (offline).
 struct ExploreView: View {
     @EnvironmentObject private var store: AreaStore
     @StateObject private var search = PlaceSearch()
@@ -36,9 +36,9 @@ struct ExploreView: View {
                     }
                 }
 
-                Section("Le tue mappe") {
+                Section("Le tue mappe offline") {
                     if store.areas.isEmpty {
-                        Text("Cerca una stazione, per esempio \"Cervinia\" o \"Val Gardena\", e scarica le sue piste.")
+                        Text("Cerca una stazione, per esempio \"Cervinia\" o \"Val Gardena\", e scarica terreno 3D e piste.")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(store.areas) { area in
@@ -47,7 +47,7 @@ struct ExploreView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(area.name).font(.headline)
-                                Text("\(area.pistes) piste · \(area.lifts) impianti · \(area.downloadedAt.formatted(date: .abbreviated, time: .omitted))")
+                                Text("\(area.pistes) piste · \(area.lifts) impianti · \(ByteCountFormatter.string(fromByteCount: area.bytes, countStyle: .file))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -83,7 +83,7 @@ struct ExploreView: View {
     }
 }
 
-/// Conferma del download: anteprima dell'area e scelta del raggio.
+/// Conferma del download: anteprima dell'area, raggio, stima e avanzamento.
 struct DownloadSheet: View {
     let place: PendingPlace
     @EnvironmentObject private var store: AreaStore
@@ -91,8 +91,17 @@ struct DownloadSheet: View {
 
     @State private var radiusKm = 10.0
     @State private var position: MapCameraPosition = .automatic
-    @State private var downloading = false
+    @State private var progress: Double?
+    @State private var progressText = ""
     @State private var errorText: String?
+
+    private var box: PisteService.BBox { PisteService.BBox(center: place.coordinate, radiusKm: radiusKm) }
+
+    private var estimate: String {
+        let tiles = AreaStore.estimatedTiles(for: box)
+        let bytes = Int64(tiles * DEMDownloader.averageTileBytes)
+        return "al massimo circa \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+    }
 
     var body: some View {
         NavigationStack {
@@ -104,7 +113,7 @@ struct DownloadSheet: View {
                     Marker(place.name, coordinate: place.coordinate)
                 }
                 .mapStyle(.standard(elevation: .realistic))
-                .frame(height: 280)
+                .frame(height: 260)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
                 Picker("Raggio", selection: $radiusKm) {
@@ -113,27 +122,26 @@ struct DownloadSheet: View {
                     Text("20 km").tag(20.0)
                 }
                 .pickerStyle(.segmented)
+                .disabled(progress != nil)
 
-                Text("Scarica piste e impianti di OpenStreetMap in quest'area. Poi la mappa delle piste funziona anche offline.")
+                Text("Scarica terreno 3D, piste, impianti, boschi e ghiacciai. Poi la mappa funziona anche senza rete. Dimensione \(estimate): l'area viene ristretta a dove ci sono davvero le piste.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+
+                if let progress {
+                    ProgressView(value: progress) { Text(progressText).font(.footnote) }
+                } else {
+                    Button {
+                        Task { await download() }
+                    } label: {
+                        Label("Scarica", systemImage: "arrow.down.circle").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                }
 
                 if let errorText {
                     Text(errorText).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
                 }
-
-                Button {
-                    Task { await download() }
-                } label: {
-                    if downloading {
-                        ProgressView().frame(maxWidth: .infinity)
-                    } else {
-                        Label("Scarica", systemImage: "arrow.down.circle").frame(maxWidth: .infinity)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(downloading)
-
                 Spacer()
             }
             .padding()
@@ -142,12 +150,11 @@ struct DownloadSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annulla") { dismiss() } }
             }
+            .interactiveDismissDisabled(progress != nil)
             .onAppear { fit() }
             .onChange(of: radiusKm) { _, _ in fit() }
         }
     }
-
-    private var box: PisteService.BBox { PisteService.BBox(center: place.coordinate, radiusKm: radiusKm) }
 
     private var square: [CLLocationCoordinate2D] {
         [CLLocationCoordinate2D(latitude: box.south, longitude: box.west),
@@ -157,16 +164,19 @@ struct DownloadSheet: View {
     }
 
     private func fit() {
-        withAnimation { position = box.cameraPosition(threeD: false) }
+        withAnimation { position = .region(box.region) }
     }
 
     private func download() async {
-        downloading = true
         errorText = nil
-        defer { downloading = false }
+        progress = 0
+        defer { progress = nil }
         do {
             _ = try await store.download(name: place.name, subtitle: place.subtitle,
-                                         center: place.coordinate, radiusKm: radiusKm)
+                                         searchBox: box, requirePistes: true) { value, text in
+                progress = value
+                progressText = text
+            }
             dismiss()
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription
@@ -175,38 +185,18 @@ struct DownloadSheet: View {
     }
 }
 
-/// Una stazione scaricata in 3D.
+/// Una stazione scaricata, in 3D e offline.
 struct AreaMapView: View {
     let area: SkiArea
-    @EnvironmentObject private var store: AreaStore
-    @State private var features: [SkiFeature] = []
-    @State private var position: MapCameraPosition = .automatic
-    @State private var show3D = true
+    @State private var threeD = true
 
     var body: some View {
-        Map(position: $position) {
-            FeatureLines(features: features)
-        }
-        .mapStyle(show3D ? .hybrid(elevation: .realistic) : .standard(elevation: .flat))
-        .mapControls {
-            MapCompass()
-            MapPitchToggle()
-            MapScaleView()
-        }
-        .safeAreaInset(edge: .bottom) {
-            MapLegend(showTrack: false, status: "\(area.pistes) piste · \(area.lifts) impianti")
-        }
-        .navigationTitle(area.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            Button(show3D ? "2D" : "3D") {
-                show3D.toggle()
-                position = area.bbox.cameraPosition(threeD: show3D)
+        SkiMapView(areaId: area.id, threeD: threeD)
+            .ignoresSafeArea(edges: .bottom)
+            .navigationTitle(area.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button(threeD ? "2D" : "3D") { threeD.toggle() }
             }
-        }
-        .task {
-            features = store.features(for: area)
-            position = area.bbox.cameraPosition(threeD: show3D)
-        }
     }
 }

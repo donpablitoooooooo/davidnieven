@@ -1,26 +1,11 @@
 import SwiftUI
 import MapKit
 
-// Pezzi in comune tra la mappa della giornata e le mappe delle stazioni.
+// Pezzi in comune tra le schermate con mappe.
 
 extension TrackPoint {
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-    }
-}
-
-extension SkiFeature {
-    /// Colori europei delle piste.
-    var color: Color {
-        if kind == .lift { return Color(white: 0.1) }
-        switch difficulty {
-        case "novice": return .green
-        case "easy": return .blue
-        case "intermediate": return .red
-        case "advanced": return .black
-        case "expert", "freeride", "extreme": return .orange
-        default: return .purple
-        }
     }
 }
 
@@ -44,67 +29,9 @@ extension PisteService.BBox {
         return PisteService.BBox(south: s - margin, west: w - margin, north: n + margin, east: e + margin)
     }
 
-    /// Inquadratura: in 3D camera inclinata a 60°, in 2D vista dall'alto.
-    func cameraPosition(threeD: Bool) -> MapCameraPosition {
-        if threeD {
-            let spanMeters = max(latSpan * 111_000,
-                                 lonSpan * 111_000 * cos(center.latitude * .pi / 180))
-            return .camera(MapCamera(centerCoordinate: center,
-                                     distance: max(spanMeters * 2.2, 1500),
-                                     heading: 0, pitch: 60))
-        }
-        return .region(MKCoordinateRegion(
-            center: center,
-            span: MKCoordinateSpan(latitudeDelta: latSpan * 1.2, longitudeDelta: lonSpan * 1.2)))
-    }
-}
-
-/// Piste (linee piene) e impianti (tratteggiati).
-struct FeatureLines: MapContent {
-    let features: [SkiFeature]
-
-    var body: some MapContent {
-        ForEach(features) { f in
-            MapPolyline(coordinates: f.coordinates)
-                .stroke(f.color, style: f.kind == .lift
-                        ? StrokeStyle(lineWidth: 2, dash: [5, 3])
-                        : StrokeStyle(lineWidth: 3, lineCap: .round))
-        }
-    }
-}
-
-/// Legenda in basso alla mappa.
-struct MapLegend: View {
-    var showTrack: Bool
-    var status: String?
-
-    var body: some View {
-        VStack(spacing: 6) {
-            if showTrack {
-                HStack(spacing: 14) {
-                    chip(.yellow, "Le tue discese")
-                    chip(.white, "Le tue risalite")
-                }
-            }
-            HStack(spacing: 10) {
-                chip(.green, "Verde"); chip(.blue, "Blu"); chip(.red, "Rossa")
-                chip(.black, "Nera"); chip(Color(white: 0.1), "Impianto")
-            }
-            if let status {
-                Text(status).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .font(.caption)
-        .padding(10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .padding(.bottom, 4)
-    }
-
-    private func chip(_ color: Color, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Capsule().fill(color).frame(width: 14, height: 5)
-                .overlay(Capsule().stroke(.gray.opacity(0.5), lineWidth: 0.5))
-            Text(label)
-        }
+    /// Inquadratura MapKit dall'alto (anteprima prima del download, online).
+    var region: MKCoordinateRegion {
+        MKCoordinateRegion(center: center,
+                           span: MKCoordinateSpan(latitudeDelta: latSpan * 1.2, longitudeDelta: lonSpan * 1.2))
     }
 }

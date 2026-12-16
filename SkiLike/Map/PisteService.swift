@@ -9,6 +9,7 @@ struct SkiFeature: Codable, Identifiable {
     let kind: Kind
     let name: String?
     let difficulty: String?   // piste:difficulty (novice, easy, intermediate, advanced, expert, freeride)
+    var liftType: String? = nil  // aerialway (chair_lift, gondola, drag_lift…)
     let coords: [Coord]
 
     var coordinates: [CLLocationCoordinate2D] {
@@ -16,25 +17,37 @@ struct SkiFeature: Codable, Identifiable {
     }
 }
 
-struct Coord: Codable {
+/// Bosco, ghiacciaio, acqua o roccia, come poligoni.
+struct LandFeature {
+    enum Kind: String { case forest, glacier, water, rock }
+    let kind: Kind
+    let ring: [Coord]   // anello chiuso
+}
+
+struct Coord: Codable, Equatable {
     let lat: Double
     let lon: Double
 }
 
-/// Piste e impianti da OpenStreetMap tramite l'API pubblica Overpass (gratuita).
-/// Scarica una volta sola l'area della giornata (serve la rete, per esempio la sera in hotel),
-/// poi resta in cache su disco e funziona offline.
+/// Dati OSM tramite l'API pubblica Overpass (gratuita). Si usa solo al momento del download.
 enum PisteService {
     static let endpoint = URL(string: "https://overpass-api.de/api/interpreter")!
-    static let maxSpan = 0.6   // gradi: oltre è una zona troppo grande per una giornata di sci
 
-    struct BBox {
+    struct BBox: Equatable {
         let south, west, north, east: Double
         var center: CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: (south + north) / 2, longitude: (west + east) / 2)
         }
         var latSpan: Double { north - south }
         var lonSpan: Double { east - west }
+
+        func contains(_ c: CLLocationCoordinate2D) -> Bool {
+            c.latitude >= south && c.latitude <= north && c.longitude >= west && c.longitude <= east
+        }
+
+        func expanded(by d: Double) -> BBox {
+            BBox(south: south - d, west: west - d, north: north + d, east: east + d)
+        }
     }
 
     static func bbox(for points: [TrackPoint], margin: Double = 0.01) -> BBox? {
@@ -47,41 +60,36 @@ enum PisteService {
         return BBox(south: s - margin, west: w - margin, north: n + margin, east: e + margin)
     }
 
-    /// Dalla cache se c'è, altrimenti dalla rete (e poi in cache).
-    static func features(session id: Int64, bbox: BBox) async throws -> [SkiFeature] {
-        let url = try cacheURL(session: id)
-        if let data = try? Data(contentsOf: url),
-           let cached = try? JSONDecoder().decode([SkiFeature].self, from: data) {
-            return cached
-        }
-        guard bbox.latSpan <= maxSpan, bbox.lonSpan <= maxSpan else { return [] }
-        let fetched = try await fetch(bbox)
-        try? JSONEncoder().encode(fetched).write(to: url, options: .atomic)
-        return fetched
-    }
-
-    static func fetch(_ b: BBox) async throws -> [SkiFeature] {
+    /// Piste, impianti e copertura del suolo in un'unica richiesta.
+    static func fetchAll(_ b: BBox) async throws -> (features: [SkiFeature], land: [LandFeature]) {
         let box = String(format: "%.5f,%.5f,%.5f,%.5f", b.south, b.west, b.north, b.east)
         let query = """
-        [out:json][timeout:90];
-        (way["piste:type"="downhill"](\(box));way["aerialway"](\(box)););
+        [out:json][timeout:120];
+        (
+          way["piste:type"="downhill"](\(box));
+          way["aerialway"](\(box));
+          way["natural"~"^(wood|glacier|water|bare_rock|scree)$"](\(box));
+          way["landuse"="forest"](\(box));
+          relation["natural"~"^(wood|glacier|water)$"](\(box));
+          relation["landuse"="forest"](\(box));
+        );
         out geom;
         """
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
-        req.timeoutInterval = 120
+        req.timeoutInterval = 180
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("SkiLike/0.1 (iOS)", forHTTPHeaderField: "User-Agent")
         req.httpBody = Data(("data=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).utf8)
 
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try parse(data)
+        return try parseAll(data)
     }
 
-    // MARK: - Parsing della risposta Overpass
+    // MARK: - Parsing della risposta Overpass (`out geom;`)
 
     private struct OverpassResponse: Decodable {
         let elements: [Element]
@@ -89,33 +97,70 @@ enum PisteService {
             let type: String
             let id: Int64
             let tags: [String: String]?
-            let geometry: [Coord]?
+            let geometry: [Coord?]?
+            let members: [Member]?
+        }
+        struct Member: Decodable {
+            let type: String
+            let role: String?
+            let geometry: [Coord?]?
         }
     }
 
     private static let ignoredLifts: Set<String> = ["goods", "zip_line", "pylon", "station"]
 
     static func parse(_ data: Data) throws -> [SkiFeature] {
+        try parseAll(data).features
+    }
+
+    static func parseAll(_ data: Data) throws -> (features: [SkiFeature], land: [LandFeature]) {
         let response = try JSONDecoder().decode(OverpassResponse.self, from: data)
-        return response.elements.compactMap { e in
-            guard e.type == "way", let geometry = e.geometry, geometry.count > 1 else { return nil }
+        var features: [SkiFeature] = []
+        var land: [LandFeature] = []
+
+        for e in response.elements {
             let tags = e.tags ?? [:]
-            if tags["piste:type"] == "downhill" {
-                return SkiFeature(id: e.id, kind: .piste, name: tags["piste:name"] ?? tags["name"],
-                                  difficulty: tags["piste:difficulty"], coords: geometry)
+            let geometry = (e.geometry ?? []).compactMap { $0 }
+
+            if e.type == "way", geometry.count > 1 {
+                if tags["piste:type"] == "downhill" {
+                    features.append(SkiFeature(id: e.id, kind: .piste, name: tags["piste:name"] ?? tags["name"],
+                                               difficulty: tags["piste:difficulty"], coords: geometry))
+                    continue
+                }
+                if let lift = tags["aerialway"], !ignoredLifts.contains(lift) {
+                    features.append(SkiFeature(id: e.id, kind: .lift, name: tags["name"], difficulty: nil,
+                                               liftType: lift, coords: geometry))
+                    continue
+                }
             }
-            if let lift = tags["aerialway"], !ignoredLifts.contains(lift) {
-                return SkiFeature(id: e.id, kind: .lift, name: tags["name"], difficulty: nil, coords: geometry)
+
+            guard let kind = landKind(tags) else { continue }
+            if e.type == "way", isClosedRing(geometry) {
+                land.append(LandFeature(kind: kind, ring: geometry))
+            } else if e.type == "relation" {
+                // Multipoligoni: si prendono gli anelli esterni già chiusi in un solo tratto
+                for m in e.members ?? [] where m.type == "way" && (m.role ?? "outer") == "outer" {
+                    let ring = (m.geometry ?? []).compactMap { $0 }
+                    if isClosedRing(ring) { land.append(LandFeature(kind: kind, ring: ring)) }
+                }
             }
-            return nil
+        }
+        return (features, land)
+    }
+
+    static func landKind(_ tags: [String: String]) -> LandFeature.Kind? {
+        if tags["landuse"] == "forest" { return .forest }
+        switch tags["natural"] {
+        case "wood": return .forest
+        case "glacier": return .glacier
+        case "water": return .water
+        case "bare_rock", "scree": return .rock
+        default: return nil
         }
     }
 
-    private static func cacheURL(session id: Int64) throws -> URL {
-        let dir = try FileManager.default
-            .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("pistes", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("session-\(id).json")
+    static func isClosedRing(_ c: [Coord]) -> Bool {
+        c.count >= 4 && c.first == c.last
     }
 }
