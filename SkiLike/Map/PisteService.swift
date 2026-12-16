@@ -50,8 +50,11 @@ enum PisteService {
 
     enum OverpassError: LocalizedError {
         case http(status: Int, host: String)
+        case incomplete(host: String)
         var errorDescription: String? {
             switch self {
+            case let .incomplete(host):
+                return "OpenStreetMap (\(host)): l'area è troppo grande per il server. Scegli un raggio più piccolo."
             case let .http(status, host):
                 let hint: String
                 switch status {
@@ -99,22 +102,40 @@ enum PisteService {
         var labels: [LabelFeature] = []
     }
 
+    /// Due richieste: piste, impianti ed etichette (indispensabili), poi boschi, ghiacciai, acqua e roccia.
+    /// I poligoni del suolo sono la parte pesante: se quella richiesta fallisce la mappa si scarica lo stesso.
     static func fetchAll(_ b: BBox) async throws -> OSMData {
         let box = String(format: "%.5f,%.5f,%.5f,%.5f", b.south, b.west, b.north, b.east)
-        let query = """
-        [out:json][timeout:120];
+        var data = try parseAll(try await run("""
+        [out:json][timeout:90];
         (
           way["piste:type"="downhill"](\(box));
           way["aerialway"](\(box));
-          way["natural"~"^(wood|glacier|water|bare_rock|scree)$"](\(box));
-          way["landuse"="forest"](\(box));
-          relation["natural"~"^(wood|glacier|water)$"](\(box));
-          relation["landuse"="forest"](\(box));
           node["natural"="peak"]["name"](\(box));
           node["place"~"^(town|village|hamlet)$"]["name"](\(box));
         );
         out geom;
-        """
+        """))
+        do {
+            let land = try parseAll(try await run("""
+            [out:json][timeout:90];
+            (
+              way["natural"~"^(wood|glacier|water|bare_rock|scree)$"](\(box));
+              way["landuse"="forest"](\(box));
+              relation["natural"~"^(wood|glacier|water)$"](\(box));
+              relation["landuse"="forest"](\(box));
+            );
+            out geom;
+            """))
+            data.land = land.land
+        } catch {
+            print("[overpass] boschi e ghiacciai non scaricati: \(error.localizedDescription)")
+        }
+        return data
+    }
+
+    /// Esegue una query sui server Overpass, in ordine, finché uno risponde bene.
+    private static func run(_ query: String) async throws -> Data {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let body = Data(("data=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).utf8)
@@ -123,25 +144,34 @@ enum PisteService {
         for endpoint in endpoints {
             var req = URLRequest(url: endpoint)
             req.httpMethod = "POST"
-            req.timeoutInterval = 180
+            req.timeoutInterval = 120
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue("SkiLike/0.1 (iOS app; github.com/donpablitoooooooo/davidnieven)", forHTTPHeaderField: "User-Agent")
             req.httpBody = body
+            let host = endpoint.host ?? ""
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 guard status == 200 else {
-                    print("[overpass] \(endpoint.host ?? "") → \(status): \(String(decoding: data.prefix(300), as: UTF8.self))")
-                    throw OverpassError.http(status: status, host: endpoint.host ?? "")
+                    print("[overpass] \(host) → \(status): \(String(decoding: data.prefix(300), as: UTF8.self))")
+                    throw OverpassError.http(status: status, host: host)
                 }
-                return try parseAll(data)
+                // Overpass segnala memoria o tempo esauriti con 200 e un "remark": la risposta è incompleta
+                if let remark = (try? JSONDecoder().decode(Remark.self, from: data))?.remark,
+                   remark.contains("runtime error") {
+                    print("[overpass] \(host) → \(remark)")
+                    throw OverpassError.incomplete(host: host)
+                }
+                return data
             } catch {
                 lastError = error   // prova il server successivo
             }
         }
         throw lastError
     }
+
+    private struct Remark: Decodable { let remark: String? }
 
     // MARK: - Parsing della risposta Overpass (`out geom;`)
 

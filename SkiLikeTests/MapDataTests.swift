@@ -93,4 +93,41 @@ final class MapDataTests: XCTestCase {
         let coords = (features[0]["geometry"] as? [String: Any])?["coordinates"] as? [[Double]]
         XCTAssertEqual(coords?.first?[0], 7, "GeoJSON vuole [lon, lat]")
     }
+
+    // MARK: - Ritaglio all'area scelta
+
+    private let square = PisteService.BBox(south: 0, west: 0, north: 1, east: 1)
+
+    func testLineIsCutAtTheEdge() {
+        let line = [Coord(lat: 0.5, lon: -1), Coord(lat: 0.5, lon: 0.5), Coord(lat: 0.5, lon: 2)]
+        let parts = Clip.line(line, to: square)
+        XCTAssertEqual(parts.count, 1)
+        XCTAssertEqual(parts[0].first?.lon ?? .nan, 0, accuracy: 1e-9)
+        XCTAssertEqual(parts[0].last?.lon ?? .nan, 1, accuracy: 1e-9)
+    }
+
+    func testLineLeavingAndComingBackIsSplit() {
+        let line = [Coord(lat: 0.2, lon: 0.2), Coord(lat: 2, lon: 0.5), Coord(lat: 0.2, lon: 0.8)]
+        XCTAssertEqual(Clip.line(line, to: square).count, 2)
+        XCTAssertTrue(Clip.line([Coord(lat: 5, lon: 5), Coord(lat: 6, lon: 6)], to: square).isEmpty)
+    }
+
+    func testBigForestIsCutToTheSquare() throws {
+        let forest = [Coord(lat: -5, lon: -5), Coord(lat: -5, lon: 5), Coord(lat: 5, lon: 5),
+                      Coord(lat: 5, lon: -5), Coord(lat: -5, lon: -5)]
+        let ring = try XCTUnwrap(Clip.ring(forest, to: square))
+        XCTAssertEqual(ring.first, ring.last, "l'anello resta chiuso")
+        XCTAssertTrue(ring.allSatisfy(square.contains))
+        XCTAssertEqual(ring.count, 5)
+        XCTAssertNil(Clip.ring([Coord(lat: 3, lon: 3), Coord(lat: 3, lon: 4), Coord(lat: 4, lon: 4),
+                                Coord(lat: 3, lon: 3)], to: square))
+    }
+
+    func testMapAreaNeverExceedsChosenSquare() throws {
+        let a = PisteService.BBox(south: 0, west: 0, north: 1, east: 1)
+        let b = PisteService.BBox(south: 0.5, west: -1, north: 3, east: 0.5)
+        let i = try XCTUnwrap(a.intersection(b))
+        XCTAssertEqual(i, PisteService.BBox(south: 0.5, west: 0, north: 1, east: 0.5))
+        XCTAssertNil(a.intersection(PisteService.BBox(south: 2, west: 2, north: 3, east: 3)))
+    }
 }

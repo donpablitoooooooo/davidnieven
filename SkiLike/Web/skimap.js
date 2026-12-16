@@ -169,7 +169,7 @@
     ]);
 
     const [w, s, e, n] = meta.bounds;
-    const pad = 0.03;
+    const pad = 0.005;
     const map = new maplibregl.Map({
       container: 'map',
       style: buildStyle(meta, base),

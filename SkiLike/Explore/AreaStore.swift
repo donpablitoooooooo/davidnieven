@@ -71,11 +71,10 @@ final class AreaStore: ObservableObject {
         areas.first { $0.bbox.contains(c) }
     }
 
-    /// Stima prudente dei byte del terreno per un'area (prima di sapere dove sono le piste).
+    /// Stima prudente dei byte del terreno: il quadrato scelto è il massimo che si scarica.
     static func estimatedBytes(for box: PisteService.BBox) -> Int64 {
         let source = DEMDownloader.mapterhorn
-        let tiles = DEMDownloader.tiles(for: box.expanded(by: 0.02),
-                                        zooms: DEMDownloader.zooms(for: box.expanded(by: 0.02), source: source))
+        let tiles = DEMDownloader.tiles(for: box, zooms: DEMDownloader.zooms(for: box, source: source))
         return Int64(tiles.count * source.averageTileBytes)
     }
 
@@ -84,12 +83,15 @@ final class AreaStore: ObservableObject {
     func download(name: String, subtitle: String, searchBox: PisteService.BBox, requirePistes: Bool,
                   progress: @escaping @MainActor (Double, String) -> Void) async throws -> SkiArea {
         progress(0.02, "Piste, impianti e boschi…")
-        let osm = try await PisteService.fetchAll(searchBox)
-        if requirePistes && osm.features.isEmpty { throw AreaError.noPistes }
+        let raw = try await PisteService.fetchAll(searchBox)
 
-        // Area della mappa: dove ci sono piste e impianti, più un margine di montagna attorno
-        let core = PisteService.BBox.covering(osm.features.flatMap(\.coords), margin: 0.005) ?? searchBox
-        let mapBox = core.expanded(by: 0.02)
+        // Area della mappa: dove ci sono piste e impianti, con un margine di montagna attorno,
+        // ma mai fuori dal quadrato scelto. Overpass restituisce per intero le vie che toccano
+        // il quadrato, quindi si considerano solo i punti dentro e poi si ritaglia tutto.
+        let inside = raw.features.flatMap(\.coords).filter(searchBox.contains)
+        let mapBox = PisteService.BBox.covering(inside, margin: 0.02)?.intersection(searchBox) ?? searchBox
+        let osm = raw.clipped(to: mapBox)
+        if requirePistes && osm.features.isEmpty { throw AreaError.noPistes }
 
         let id = UUID()
         let dir = Self.baseDir.appendingPathComponent(id.uuidString, isDirectory: true)
