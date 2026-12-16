@@ -12,7 +12,7 @@ xcodegen            # genera SkiTracker.xcodeproj da project.yml
 open SkiTracker.xcodeproj
 ```
 
-In Xcode scegli il tuo Team in *Signing* e cambia il bundle id `com.example.skitracker`.
+In Xcode scegli il tuo Team in *Signing* e se serve cambia il bundle id `com.paolocolombo.skitracker`.
 Background Mode "Location updates" e permessi (posizione, movimento) sono già impostati
 in `project.yml`. Prova su **iPhone reale**: il simulatore non ha barometro.
 

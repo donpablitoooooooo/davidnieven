@@ -3,14 +3,14 @@
 # Il file .xcodeproj non è versionato: si rigenera da qui.
 name: SkiTracker
 options:
-  bundleIdPrefix: com.example
+  bundleIdPrefix: com.paolocolombo
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: ""          # metti il tuo Team ID o sceglilo in Xcode
+    DEVELOPMENT_TEAM: "PW2GC2RTH2"
 targets:
   SkiTracker:
     type: application
@@ -28,7 +28,7 @@ targets:
         NSMotionUsageDescription: "Serve per capire quando sei su un impianto o fermo."
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.skitracker
+        PRODUCT_BUNDLE_IDENTIFIER: com.paolocolombo.skitracker
         TARGETED_DEVICE_FAMILY: "1"
   SkiTrackerTests:
     type: bundle.unit-test
