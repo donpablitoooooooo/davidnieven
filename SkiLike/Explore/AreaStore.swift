@@ -32,7 +32,7 @@ enum AreaError: LocalizedError {
     case noPistes
     var errorDescription: String? {
         switch self {
-        case .noPistes: return "Nessuna pista trovata in quest'area. Prova ad allargare il raggio."
+        case .noPistes: return "Nessuna pista trovata vicino a questo luogo. Prova a cercare il nome del comprensorio o di un paese con gli impianti."
         }
     }
 }
@@ -71,11 +71,13 @@ final class AreaStore: ObservableObject {
         areas.first { $0.bbox.contains(c) }
     }
 
-    /// Stima prudente dei byte del terreno: il quadrato scelto è il massimo che si scarica.
-    static func estimatedBytes(for box: PisteService.BBox) -> Int64 {
-        let source = DEMDownloader.mapterhorn
-        let tiles = DEMDownloader.tiles(for: box, zooms: DEMDownloader.zooms(for: box, source: source))
-        return Int64(tiles.count * source.averageTileBytes)
+    /// Scarica un comprensorio intero partendo dal punto trovato con la ricerca:
+    /// l'area si calcola da sola attorno alle piste.
+    func downloadResort(name: String, subtitle: String, around center: CLLocationCoordinate2D,
+                        progress: @escaping @MainActor (Double, String) -> Void) async throws -> SkiArea {
+        let box = try await PisteService.resortBox(around: center) { text in progress(0.01, text) }
+        return try await download(name: name, subtitle: subtitle, searchBox: box, requirePistes: true,
+                                  progress: progress)
     }
 
     /// Scarica tutto quello che serve per vedere l'area offline in 3D.

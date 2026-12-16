@@ -81,6 +81,18 @@ extension PisteService.BBox {
         c.lat >= south && c.lat <= north && c.lon >= west && c.lon <= east
     }
 
+    /// Il rettangolo che contiene entrambi.
+    func union(_ o: PisteService.BBox) -> PisteService.BBox {
+        PisteService.BBox(south: min(south, o.south), west: min(west, o.west),
+                          north: max(north, o.north), east: max(east, o.east))
+    }
+
+    /// Vero se questo rettangolo sta dentro `o`, a meno di `tolerance` gradi.
+    func within(_ o: PisteService.BBox, tolerance: Double = 0) -> Bool {
+        south >= o.south - tolerance && west >= o.west - tolerance &&
+            north <= o.north + tolerance && east <= o.east + tolerance
+    }
+
     /// La parte in comune tra due rettangoli.
     func intersection(_ o: PisteService.BBox) -> PisteService.BBox? {
         let s = max(south, o.south), n = min(north, o.north)

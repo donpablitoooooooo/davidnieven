@@ -128,12 +128,14 @@ enum PisteService {
     /// Scarica l'area un blocco alla volta. Per ogni blocco due richieste: piste, impianti ed etichette
     /// (indispensabili), poi boschi, ghiacciai, acqua e roccia (la parte pesante: se fallisce si va avanti senza).
     /// Le vie a cavallo di due blocchi arrivano due volte: si tengono una volta sola.
-    static func fetchAll(_ b: BBox, progress: @MainActor (Int, Int) -> Void = { _, _ in }) async throws -> OSMData {
+    static func fetchAll(_ b: BBox, includeLand: Bool = true,
+                         progress: @MainActor (Int, Int) -> Void = { _, _ in }) async throws -> OSMData {
         let blocks = cells(b)
         var out = OSMData()
         var seen = Set<String>()
         for (i, cell) in blocks.enumerated() {
             await progress(i, blocks.count)
+            if i > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }   // il server principale accetta poche richieste di fila
             let box = String(format: "%.5f,%.5f,%.5f,%.5f", cell.south, cell.west, cell.north, cell.east)
             let core: OSMData
             do {
@@ -158,6 +160,7 @@ enum PisteService {
                 if seen.insert("label/\(l.name)/\(l.coord.lat)/\(l.coord.lon)").inserted { out.labels.append(l) }
             }
 
+            guard includeLand else { continue }
             try? await Task.sleep(nanoseconds: 1_000_000_000)   // il server principale accetta poche richieste di fila
             do {
                 let land = try await run("""
@@ -181,6 +184,37 @@ enum PisteService {
         await progress(blocks.count, blocks.count)
         return out
     }
+
+    /// L'area di un comprensorio partendo da un punto (il risultato della ricerca).
+    /// Cerca le piste attorno al punto; se piste e impianti escono dal bordo allarga l'area in quella
+    /// direzione e ripete, finché le ha prese tutte o arriva al limite. Scarica solo piste e impianti.
+    static func resortBox(around c: CLLocationCoordinate2D,
+                          progress: @MainActor (String) -> Void = { _ in }) async throws -> BBox {
+        let limit = BBox(center: c, radiusKm: resortMaxRadiusKm)
+        var box = BBox(center: c, radiusKm: 4)
+        var foundAny = false
+        for round in 1...5 {
+            await progress(round == 1 ? "Cerco le piste del comprensorio…" : "Seguo le piste oltre il bordo (\(round))…")
+            let core = try await fetchAll(box, includeLand: false)
+            let coords = core.features.flatMap(\.coords)
+            guard let cover = BBox.covering(coords, margin: 0.01) else {
+                if foundAny || round > 2 { break }
+                box = BBox(center: c, radiusKm: round == 1 ? 8 : resortMaxRadiusKm)   // il punto è lontano dalle piste
+                continue
+            }
+            foundAny = true
+            // Overpass restituisce le vie per intero: se escono dal rettangolo, il comprensorio continua di là
+            if cover.within(box, tolerance: 0.003) { break }
+            let grown = box.union(cover).intersection(limit) ?? box
+            if grown.within(box) { break }   // già al limite
+            box = grown
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        return box
+    }
+
+    /// Mezzo lato massimo dell'area di un comprensorio.
+    static let resortMaxRadiusKm = 15.0
 
     /// Esegue una query sui server Overpass, in ordine, finché uno risponde bene.
     private static func run(_ query: String) async throws -> OSMData {

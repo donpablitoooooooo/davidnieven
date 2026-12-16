@@ -90,14 +90,16 @@ Perché non MapLibre nativo: MapLibre Native per iOS non supporta ancora il terr
 ### Esplora: cerca e scarica (online)
 
 1. Scheda **Esplora**: cerca una stazione o una zona ("Cervinia", "Val Gardena"), autocompletamento Apple.
-2. Scegli il raggio (5, 10 o 20 km) e premi **Scarica**. L'app scarica:
+2. Premi **Scarica**: niente da scegliere. L'app parte dal punto trovato, cerca le piste attorno e, se
+   piste e impianti escono dal bordo, allarga l'area in quella direzione finché li ha presi tutti
+   (massimo circa 30 km di lato). Le richieste a Overpass vanno a blocchi di circa 10 km. Poi scarica:
    - piste, impianti, boschi, ghiacciai, laghi e roccia da **OpenStreetMap** (API Overpass);
    - cime e paesi con nome (OSM), per le etichette;
    - il **terreno** da **Mapterhorn** (tile Terrarium WebP 512 px, Copernicus 30 m + LiDAR nazionali
      ad alta risoluzione in Europa), fino a z16 per le aree piccole; se Mapterhorn non risponde,
      **Terrain Tiles di AWS** (circa 30 m). Il download va un livello di zoom alla volta e si ferma
      dove la zona non ha dati più dettagliati.
-   L'area viene ristretta a dove ci sono davvero piste e impianti, più un margine di montagna.
+   L'area finale è quella di piste e impianti più un margine di montagna; tutto viene ritagliato lì.
 3. La stazione finisce in **Le tue mappe offline**: aprila e navigala in 3D (inclinazione, rotazione,
    bussola, 2D/3D). Tocca una pista o un impianto per vederne nome e difficoltà. Scorri per cancellarla.
 

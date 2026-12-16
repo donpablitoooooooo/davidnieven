@@ -91,46 +91,31 @@ struct ExploreView: View {
     }
 }
 
-/// Conferma del download: anteprima dell'area, raggio, stima e avanzamento.
+/// Conferma del download: anteprima del luogo e avanzamento. L'area si calcola da sola attorno alle piste.
 struct DownloadSheet: View {
     let place: PendingPlace
     @EnvironmentObject private var store: AreaStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var radiusKm = 10.0
     @State private var position: MapCameraPosition = .automatic
     @State private var progress: Double?
     @State private var progressText = ""
     @State private var errorText: String?
 
-    private var box: PisteService.BBox { PisteService.BBox(center: place.coordinate, radiusKm: radiusKm) }
-
-    private var estimate: String {
-        "al massimo circa \(ByteCountFormatter.string(fromByteCount: AreaStore.estimatedBytes(for: box), countStyle: .file))"
-    }
+    /// Solo per l'anteprima: l'area vera si calcola durante il download, attorno alle piste.
+    private var previewBox: PisteService.BBox { PisteService.BBox(center: place.coordinate, radiusKm: 6) }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
                 Map(position: $position) {
-                    MapPolygon(coordinates: square)
-                        .foregroundStyle(.blue.opacity(0.15))
-                        .stroke(.blue, lineWidth: 2)
                     Marker(place.name, coordinate: place.coordinate)
                 }
                 .mapStyle(.standard(elevation: .realistic))
                 .frame(height: 260)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                Picker("Raggio", selection: $radiusKm) {
-                    Text("5 km").tag(5.0)
-                    Text("10 km").tag(10.0)
-                    Text("20 km").tag(20.0)
-                }
-                .pickerStyle(.segmented)
-                .disabled(progress != nil)
-
-                Text("Scarica terreno 3D ad alta risoluzione, piste, impianti, boschi, cime e paesi. Poi la mappa funziona anche senza rete. Dimensione \(estimate): l'area viene ristretta a dove ci sono davvero le piste.")
+                Text("Scarica tutto il comprensorio: l'app trova da sola dove sono piste e impianti e prende terreno 3D, boschi, cime e paesi attorno. Poi la mappa funziona anche senza rete. Di solito servono uno o due minuti.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
 
                 if let progress {
@@ -158,19 +143,11 @@ struct DownloadSheet: View {
             }
             .interactiveDismissDisabled(progress != nil)
             .onAppear { fit() }
-            .onChange(of: radiusKm) { _, _ in fit() }
         }
     }
 
-    private var square: [CLLocationCoordinate2D] {
-        [CLLocationCoordinate2D(latitude: box.south, longitude: box.west),
-         CLLocationCoordinate2D(latitude: box.south, longitude: box.east),
-         CLLocationCoordinate2D(latitude: box.north, longitude: box.east),
-         CLLocationCoordinate2D(latitude: box.north, longitude: box.west)]
-    }
-
     private func fit() {
-        withAnimation { position = .region(box.region) }
+        withAnimation { position = .region(previewBox.region) }
     }
 
     private func download() async {
@@ -178,8 +155,8 @@ struct DownloadSheet: View {
         progress = 0
         defer { progress = nil }
         do {
-            _ = try await store.download(name: place.name, subtitle: place.subtitle,
-                                         searchBox: box, requirePistes: true) { value, text in
+            _ = try await store.downloadResort(name: place.name, subtitle: place.subtitle,
+                                               around: place.coordinate) { value, text in
                 progress = value
                 progressText = text
             }
